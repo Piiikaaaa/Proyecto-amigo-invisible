@@ -83,12 +83,14 @@ final class HttpApp {
         String method = ex.getRequestMethod();
         String[] seg = path.split("/");
 
-        if (path.equals("health") && method.equals("GET")) {
+        // GET y HEAD: los monitores (UptimeRobot, etc.) comprueban con HEAD por defecto.
+        boolean read = method.equals("GET") || method.equals("HEAD");
+        if (path.equals("health") && read) {
             sendJson(ex, 200, Map.of("status", "ok"));
             return;
         }
         // Toca la base de datos: lo usa la tarea programada de GitHub para que Supabase no se pause.
-        if (path.equals("keepalive") && method.equals("GET")) {
+        if (path.equals("keepalive") && read) {
             service.ping();
             sendJson(ex, 200, Map.of("status", "ok", "storage", "ok"));
             return;
@@ -263,6 +265,10 @@ final class HttpApp {
         byte[] data = Json.write(body).getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
         ex.getResponseHeaders().set("Cache-Control", "no-store");
+        if (ex.getRequestMethod().equals("HEAD")) {          // HEAD: mismas cabeceras, sin cuerpo
+            ex.sendResponseHeaders(status, -1);
+            return;
+        }
         ex.sendResponseHeaders(status, data.length);
         try (OutputStream os = ex.getResponseBody()) { os.write(data); }
     }
