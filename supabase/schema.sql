@@ -44,3 +44,9 @@ alter table public.participants enable row level security;
 
 revoke all on public.games        from anon, authenticated;
 revoke all on public.participants from anon, authenticated;
+
+-- Permisos explícitos para el backend (rol service_role, el de la clave secreta).
+-- Supabase no los concede por defecto en las tablas nuevas.
+grant usage on schema public to service_role;
+grant all on public.games        to service_role;
+grant all on public.participants to service_role;
