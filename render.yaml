@@ -1,0 +1,43 @@
+# Blueprint de Render: backend (Web Service con Docker) + frontend (Static Site).
+# Render → New → Blueprint → elige tu repositorio. Te pedirá los valores marcados con «sync: false».
+
+services:
+  # ---------------------------------------------------------------- BACKEND
+  - type: web
+    name: amigo-invisible-api
+    runtime: docker
+    plan: free                      # cámbialo a «starter» si no quieres que se duerma por inactividad
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health
+    envVars:
+      - key: SUPABASE_URL           # https://xxxx.supabase.co
+        sync: false
+      - key: SUPABASE_SECRET_KEY    # clave secreta (sb_secret_…). NUNCA en el frontend.
+        sync: false
+      - key: CORS_ORIGINS           # URL del frontend, p. ej. https://amigo-invisible.onrender.com
+        sync: false
+      - key: TRUST_PROXY
+        value: "true"
+      - key: AMIGO_RETENTION_DAYS
+        value: "120"
+
+  # ---------------------------------------------------------------- FRONTEND
+  - type: web
+    name: amigo-invisible
+    runtime: static
+    buildCommand: sh frontend/build.sh
+    staticPublishPath: frontend/dist
+    envVars:
+      - key: API_URL                # URL del backend, p. ej. https://amigo-invisible-api.onrender.com
+        sync: false
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer

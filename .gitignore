@@ -1,0 +1,6 @@
+out/
+out-test/
+dist/
+target/
+data/
+*.jar

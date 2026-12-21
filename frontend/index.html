@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Amigo Invisible 🎄</title>
+  <meta name="description" content="Organiza tu amigo invisible de Navidad: crea el sorteo, comparte un enlace y cada persona descubre a quién regala.">
+  <meta name="theme-color" content="#0b2e24">
+  <meta name="referrer" content="no-referrer">
+  <!--CSP-->
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Mountains+of+Christmas:wght@700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <canvas id="snow" aria-hidden="true"></canvas>
+  <ul class="lights" id="lights" aria-hidden="true"></ul>
+  <main id="app" tabindex="-1"></main>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <noscript><p style="position:relative;z-index:9;color:#fff;text-align:center;padding:90px 20px">Esta página necesita JavaScript para funcionar.</p></noscript>
+  <script src="config.js"></script>
+  <script src="js/app.js" defer></script>
+</body>
+</html>
