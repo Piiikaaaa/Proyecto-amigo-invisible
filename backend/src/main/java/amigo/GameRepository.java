@@ -18,6 +18,9 @@ interface GameRepository {
     /** Quita la marca de «abierto» (el reparto no cambia). */
     void clearDraw(String gameId, String participantId);
 
+    /** Consulta mínima para comprobar que el almacenamiento responde (y mantener activa la base de datos). */
+    void ping();
+
     /** Borra los sorteos creados antes de la fecha dada (milisegundos epoch). Devuelve cuántos. */
     int purgeOlderThan(long createdBeforeMillis);
 }

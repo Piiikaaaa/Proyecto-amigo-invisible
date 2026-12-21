@@ -87,6 +87,12 @@ final class HttpApp {
             sendJson(ex, 200, Map.of("status", "ok"));
             return;
         }
+        // Toca la base de datos: lo usa la tarea programada de GitHub para que Supabase no se pause.
+        if (path.equals("keepalive") && method.equals("GET")) {
+            service.ping();
+            sendJson(ex, 200, Map.of("status", "ok", "storage", "ok"));
+            return;
+        }
         if (seg.length >= 1 && seg[0].equals("games")) {
             // POST /api/games
             if (seg.length == 1 && method.equals("POST")) { createGame(ex); return; }

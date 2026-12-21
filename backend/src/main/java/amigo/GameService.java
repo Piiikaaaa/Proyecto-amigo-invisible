@@ -114,6 +114,9 @@ final class GameService {
         return g;
     }
 
+    /** Comprobación de que el almacenamiento responde. Lanza StorageException si no. */
+    void ping() { repo.ping(); }
+
     // ---------- consultar ----------
 
     Game get(String id) {

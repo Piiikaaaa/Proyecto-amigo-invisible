@@ -90,6 +90,13 @@ Tests del sorteo: `cd backend && ./test.sh`
 
 Para ver cómo queda el build de producción: `cd frontend && API_URL=http://localhost:8080 sh build.sh` (genera `frontend/dist`).
 
+## Mantenerlo despierto (planes gratuitos)
+
+- **Supabase** pausa los proyectos gratuitos tras un periodo sin actividad. La tarea de GitHub `.github/workflows/keepalive.yml` llama cada 2 días a `/api/keepalive`, que hace una consulta mínima a la base de datos.
+  Configuración (una vez): GitHub → *Settings → Secrets and variables → Actions → Variables → New repository variable* → nombre `API_URL`, valor la URL del backend (`https://TU-API.onrender.com`). Puedes probarla a mano desde la pestaña *Actions → Keepalive → Run workflow*.
+- **Render** duerme el backend gratuito tras unos 15 minutos sin visitas. Para evitarlo, crea un monitor gratuito en [UptimeRobot](https://uptimerobot.com) (tipo *HTTP(s)*) con la URL `https://TU-API.onrender.com/api/health` y un intervalo de 10 minutos o menos.
+- Aviso: GitHub desactiva las tareas programadas de un repositorio público si pasan 60 días sin actividad en él. Si ocurre, se reactivan desde la pestaña *Actions*. Comprueba también las condiciones vigentes de los planes gratuitos de Render y Supabase.
+
 ## Configuración del backend (variables de entorno)
 
 | Variable | Por defecto | Descripción |
@@ -106,7 +113,8 @@ Para ver cómo queda el build de producción: `cd frontend && API_URL=http://loc
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| `GET` | `/api/health` | Comprobación de salud |
+| `GET` | `/api/health` | Comprobación de salud (no toca la base de datos) |
+| `GET` | `/api/keepalive` | Hace una consulta mínima a Supabase (200, o 503 si falla) |
 | `POST` | `/api/games` | Crea un sorteo (`title, mode, participants, themes, budgetMin, budgetMax`) → `{id, adminToken}` |
 | `GET` | `/api/games/{id}` | Datos públicos (nunca el reparto) |
 | `POST` | `/api/games/{id}/draw` | `{participantId, token?}` → resultado (409 si ya abierto sin token válido) |

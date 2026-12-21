@@ -77,6 +77,9 @@ final class FileGameRepository implements GameRepository {
         return n;
     }
 
+    @Override
+    public void ping() { /* el fichero siempre está disponible */ }
+
     synchronized int size() { return games.size(); }
 
     @SuppressWarnings("unchecked")

@@ -87,6 +87,11 @@ final class SupabaseGameRepository implements GameRepository {
     }
 
     @Override
+    public void ping() {
+        send("GET", "/games?select=id&limit=1", null, null);
+    }
+
+    @Override
     public int purgeOlderThan(long cutoff) {
         String body = send("DELETE", "/games?created_at=lt." + Instant.ofEpochMilli(cutoff) + "&select=id",
                 null, "return=representation");

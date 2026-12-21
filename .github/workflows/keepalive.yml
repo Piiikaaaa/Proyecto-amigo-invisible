@@ -1,0 +1,35 @@
+name: Keepalive (Supabase)
+
+# Llama al backend cada 2 días. La ruta /api/keepalive hace una consulta a Supabase,
+# así que cuenta como actividad y evita que el proyecto gratuito se pause por inactividad.
+# También despierta el backend de Render si estaba dormido.
+#
+# Configuración (una sola vez): en GitHub → Settings → Secrets and variables → Actions
+# → pestaña «Variables» → New repository variable:
+#     Nombre: API_URL      Valor: https://TU-BACKEND.onrender.com
+
+on:
+  schedule:
+    - cron: "23 7 */2 * *"
+  workflow_dispatch:        # permite lanzarlo a mano desde la pestaña Actions
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Consultar el backend
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "Falta la variable de repositorio API_URL (Settings → Secrets and variables → Actions → Variables)" >&2
+            exit 1
+          fi
+          # Hasta 2 minutos por intento: si Render estaba dormido, tarda en despertar.
+          curl --fail --show-error --silent --location \
+            --max-time 120 --retry 3 --retry-delay 20 --retry-all-errors \
+            "${API_URL%/}/api/keepalive"
+          echo
