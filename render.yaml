@@ -15,6 +15,10 @@ services:
         sync: false
       - key: SUPABASE_SECRET_KEY    # clave secreta (sb_secret_…). NUNCA en el frontend.
         sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY   # clave publicable (sb_publishable_…): valida las sesiones de usuario
+        sync: false
+      - key: ADMIN_EMAIL            # tu correo: la cuenta con este correo (confirmado) es la administradora
+        sync: false
       - key: CORS_ORIGINS           # URL del frontend, p. ej. https://amigo-invisible.onrender.com
         sync: false
       - key: TRUST_PROXY
@@ -30,6 +34,10 @@ services:
     staticPublishPath: frontend/dist
     envVars:
       - key: API_URL                # URL del backend, p. ej. https://amigo-invisible-api.onrender.com
+        sync: false
+      - key: SUPABASE_URL           # https://xxxx.supabase.co (la misma que en el backend)
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY   # clave publicable (sb_publishable_…). Es pública; la secreta NUNCA aquí.
         sync: false
     headers:
       - path: /*

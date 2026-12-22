@@ -68,6 +68,51 @@ final class FileGameRepository implements GameRepository {
     }
 
     @Override
+    public synchronized List<Game> listByOwner(String ownerId) {
+        List<Game> out = new ArrayList<>();
+        for (Game g : games.values()) if (ownerId != null && ownerId.equals(g.ownerId)) out.add(g);
+        out.sort((a, b) -> Long.compare(b.createdAt, a.createdAt));
+        return out;
+    }
+
+    @Override
+    public synchronized List<Game> listAll() {
+        List<Game> out = new ArrayList<>(games.values());
+        out.sort((a, b) -> Long.compare(b.createdAt, a.createdAt));
+        return out;
+    }
+
+    @Override
+    public synchronized void updateGame(Game upd) {
+        Game g = games.get(upd.id);
+        if (g == null) return;
+        g.title = upd.title;
+        g.budget = upd.budget;
+        g.budgetMin = upd.budgetMin;
+        g.budgetMax = upd.budgetMax;
+        g.themes.clear();
+        g.themes.addAll(upd.themes);
+        save();
+    }
+
+    @Override
+    public synchronized void updateParticipant(String gameId, String participantId, String name, String theme) {
+        Game g = games.get(gameId);
+        Game.Participant p = g == null ? null : g.participant(participantId);
+        if (p == null) return;
+        p.name = name;
+        p.theme = theme;
+        save();
+    }
+
+    @Override
+    public synchronized boolean delete(String id) {
+        boolean existed = games.remove(id) != null;
+        if (existed) save();
+        return existed;
+    }
+
+    @Override
     public synchronized int purgeOlderThan(long cutoff) {
         int n = 0;
         for (Iterator<Game> it = games.values().iterator(); it.hasNext(); ) {

@@ -36,12 +36,17 @@
     setTimeout(() => { t.classList.add('leaving'); setTimeout(() => t.remove(), 320); }, 3400);
   }
 
-  async function api(path, { method = 'GET', body, headers } = {}) {
+  async function api(path, { method = 'GET', body, headers, auth } = {}) {
     let res;
+    const hdrs = { 'Content-Type': 'application/json', ...(headers || {}) };
+    if (auth) {
+      const t = await accessToken();
+      if (t) hdrs.Authorization = 'Bearer ' + t;
+    }
     try {
       res = await fetch(API_BASE + '/api' + path, {
         method,
-        headers: { 'Content-Type': 'application/json', ...(headers || {}) },
+        headers: hdrs,
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
@@ -54,6 +59,7 @@
     if (!res.ok) {
       const err = new Error((data && data.error) || 'Algo ha salido mal. Inténtalo de nuevo.');
       err.status = res.status;
+      if (auth && res.status === 401 && sb) sb.auth.signOut({ scope: 'local' }).catch(() => {});
       throw err;
     }
     return data;
@@ -213,6 +219,12 @@
     if ((m = p.match(/^\/crear\/(simple|tema)$/))) return viewCreate(m[1]);
     if ((m = p.match(/^\/g\/([\w-]+)$/))) return viewGame(m[1], rid);
     if ((m = p.match(/^\/a\/([\w-]+)\/([\w-]+)$/))) return viewAdmin(m[1], m[2], rid);
+    if (p === '/entrar') return viewLogin();
+    if (p === '/nueva-clave') return viewNewPassword();
+    if (p === '/mis-sorteos') return viewMyGames(rid);
+    if (p === '/admin') return viewAdminList(rid);
+    if ((m = p.match(/^\/admin\/([\w-]+)$/))) return viewAdminDetail(m[1], rid);
+    if ((m = p.match(/^\/editar\/([\w-]+)$/))) return viewEdit(m[1], rid);
     return viewError('No encontramos esta página. A lo mejor el enlace está incompleto.', '🌨️');
   }
 
@@ -252,7 +264,8 @@
       h('header', { class: 'hero' },
         h('div', { class: 'hero-emoji', 'aria-hidden': 'true' }, '🎄'),
         h('h1', { class: 'display' }, 'Amigo Invisible'),
-        h('p', { class: 'lead' }, 'Organiza el sorteo navideño en un minuto. Sin registros y sin papelitos.')),
+        h('p', { class: 'lead' }, 'Organiza el sorteo navideño en un minuto. Tus participantes solo necesitan un enlace.')),
+      sb && !user ? h('p', { class: 'login-note' }, 'Para organizar un sorteo necesitas una cuenta gratuita. Los participantes no.') : null,
       h('section', { class: 'modes' },
         modeCard('🎅', 'Sorteo clásico',
           'Añade los nombres y comparte un enlace. Cada persona descubre a quién regala, sin repeticiones y sin tocarse a sí misma.',
@@ -267,7 +280,7 @@
       mine.length ? h('section', { class: 'mine' },
         h('h3', {}, 'Tus sorteos'),
         mine.map((g) => link(`/a/${g.id}/${g.token}`, [h('span', {}, `🎄 ${g.title}`), h('span', {}, 'Abrir panel →')]))) : null,
-      h('p', { class: 'foot' }, 'Nadie, ni siquiera el organizador, puede ver quién le regala a quién. 🎅')));
+      h('p', { class: 'foot' }, 'Cada participante descubre a quién le regala abriendo su propio regalo. 🎅')));
   }
 
   /* ================= crear ================= */
@@ -322,6 +335,7 @@
   }
 
   function viewCreate(kind) {
+    if (needLogin(`/crear/${kind === 'tema' ? 'tema' : 'simple'}`)) return;
     const themed = kind === 'tema';
     const names = [];
     const themes = [];
@@ -426,6 +440,7 @@
         try {
           const res = await api('/games', {
             method: 'POST',
+            auth: true,
             body: {
               title: title.value.trim(),
               mode: themed ? 'themed' : 'simple',
@@ -439,6 +454,7 @@
           navigate(`/a/${res.id}/${res.adminToken}`);
         } catch (err) {
           toast(err.message, 'error');
+          if (err.status === 401) setTimeout(() => needLogin(`/crear/${kind === 'tema' ? 'tema' : 'simple'}`), 500);
           submitBtn.disabled = false;
           submitBtn.textContent = label;
         } finally {
@@ -672,7 +688,7 @@
       bar.style.width = pct + '%';
       statusBox.replaceChildren(
         h('h2', {}, 'Quién ha abierto su regalo'),
-        h('p', { class: 'muted' }, `${done} de ${data.participants.length}. Tú no puedes ver quién regala a quién (¡tampoco nosotros!).`),
+        h('p', { class: 'muted' }, `${done} de ${data.participants.length} han abierto su regalo.`),
         h('div', { class: 'progress' }, bar),
         h('ul', { class: 'plist' }, data.participants.map((p) => h('li', {},
           h('span', { class: 'nm' }, p.name),
@@ -717,7 +733,8 @@
               class: 'btn btn-ghost btn-sm',
               onclick: () => navigator.share({ title: data.title, text: '🎄 Amigo invisible', url: joinUrl }).catch(() => {}),
             }, '📤 Compartir…') : null,
-            link(`/g/${id}`, '👀 Abrir como participante', 'btn btn-ghost btn-sm')),
+            link(`/g/${id}`, '👀 Abrir como participante', 'btn btn-ghost btn-sm'),
+            user ? link(`/editar/${id}`, '✏️ Editar sorteo', 'btn btn-ghost btn-sm') : null),
           (data.mode === 'THEMED' || data.budget) ? h('p', { class: 'muted' },
             data.mode === 'THEMED' ? [h('b', {}, '🎁 Temas: '), data.themes.join(' · ')] : null,
             data.mode === 'THEMED' && data.budget ? '  ·  ' : null,
@@ -743,6 +760,511 @@
     onLeave(() => clearInterval(timer));
   }
 
+  /* ================= cuentas (Supabase Auth) ================= */
+
+  const SB_URL = String(window.AMIGO_SUPABASE_URL || '');
+  const SB_KEY = String(window.AMIGO_SUPABASE_KEY || '');
+  const sb = (SB_URL && SB_KEY && window.supabase)
+    ? window.supabase.createClient(SB_URL, SB_KEY, {
+      // PKCE: la sesión vuelve en ?code=… (no en el hash), así no choca con las rutas #/…
+      auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    })
+    : null;
+
+  let user = null;        // { id, email } de la sesión actual
+  let isAdmin = false;    // lo confirma el backend en /api/me
+  let meP = Promise.resolve();
+  const NEXT_KEY = 'ai:next';
+
+  async function accessToken() {
+    if (!sb) return null;
+    const { data } = await sb.auth.getSession();
+    return (data && data.session && data.session.access_token) || null;
+  }
+
+  /** Pregunta al backend quién soy (y si soy administrador). */
+  function refreshMe() {
+    meP = (async () => {
+      if (!user) { isAdmin = false; return; }
+      try {
+        const me = await api('/me', { auth: true });
+        isAdmin = !!me.isAdmin;
+      } catch { isAdmin = false; }
+      renderTopbar();
+    })();
+    return meP;
+  }
+
+  function setUser(session) {
+    user = session && session.user ? { id: session.user.id, email: session.user.email } : null;
+    if (!user) isAdmin = false;
+  }
+
+  function takeNext() {
+    let n = null;
+    try { n = localStorage.getItem(NEXT_KEY); localStorage.removeItem(NEXT_KEY); } catch { /* nada */ }
+    return n && /^\/[\w\-/]*$/.test(n) ? n : null;
+  }
+
+  /** Si no hay sesión, manda a iniciar sesión y vuelve después a la página pedida. */
+  function needLogin(next) {
+    if (user) return false;
+    try { localStorage.setItem(NEXT_KEY, next); } catch { /* nada */ }
+    navigate('/entrar');
+    return true;
+  }
+
+  function renderTopbar() {
+    const bar = $('#topbar');
+    if (!bar) return;
+    if (!sb) { bar.replaceChildren(); return; }
+    if (!user) {
+      bar.replaceChildren(link('/entrar', '👤 Iniciar sesión', 'btn btn-light btn-sm'));
+      return;
+    }
+    bar.replaceChildren(...[
+      h('span', { class: 'who-am-i', title: user.email }, '🎅 ', user.email),
+      link('/mis-sorteos', 'Mis sorteos', 'btn btn-light btn-sm'),
+      isAdmin ? link('/admin', '🛡️ Administración', 'btn btn-gold btn-sm') : null,
+      h('button', {
+        class: 'btn btn-light btn-sm',
+        onclick: async () => { await sb.auth.signOut(); navigate('/'); toast('Has cerrado sesión', 'ok'); },
+      }, 'Salir')].filter(Boolean));
+  }
+
+  async function initAuth() {
+    if (!sb) return;
+    sb.auth.onAuthStateChange((event, session) => {
+      // No se llama a Supabase dentro del callback (puede bloquearse): se aplaza.
+      setTimeout(() => {
+        const before = user && user.id;
+        setUser(session);
+        renderTopbar();
+        if (event === 'PASSWORD_RECOVERY') navigate('/nueva-clave');
+        else if (user && user.id !== before) refreshMe();
+      });
+    });
+    // getSession espera a que supabase-js termine de procesar ?code=… (Google, confirmación, recuperación)
+    const { data } = await sb.auth.getSession();
+    setUser(data && data.session);
+    const qs = new URLSearchParams(location.search);
+    if (qs.has('code') || qs.has('error') || qs.has('error_description')) {
+      const err = qs.get('error_description');
+      history.replaceState(null, '', location.pathname + location.hash);
+      if (err) setTimeout(() => toast('No se pudo completar el acceso: ' + err, 'error'), 300);
+    }
+    if (/^#error/.test(location.hash)) {   // enlace de correo caducado o ya usado
+      history.replaceState(null, '', location.pathname);
+      setTimeout(() => toast('El enlace del correo ha caducado o ya se usó. Pide uno nuevo.', 'error'), 300);
+      location.hash = '#/entrar';
+    }
+    renderTopbar();
+    if (user) {
+      refreshMe();
+      const nx = takeNext();
+      if (nx && (location.hash === '' || location.hash === '#/' || location.hash === '#')) location.hash = '#' + nx;
+    }
+  }
+
+  const GOOGLE_SVG = `<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z"/><path fill="#FBBC05" d="M10.5 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.8-4.7l-7.9-6.1A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.8 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>`;
+
+  function authMessage(err) {
+    const m = String((err && err.message) || '');
+    if (/invalid login credentials/i.test(m)) return 'Correo o contraseña incorrectos.';
+    if (/email not confirmed/i.test(m)) return 'Aún no has confirmado tu correo. Revisa tu bandeja de entrada (y el spam).';
+    if (/rate limit|too many|over_email/i.test(m) || (err && err.status === 429)) return 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.';
+    if (/password.*(short|least|characters)|weak/i.test(m)) return 'La contraseña es demasiado débil. Usa al menos 8 caracteres.';
+    if (/invalid.*email|unable to validate email/i.test(m)) return 'Ese correo no parece válido.';
+    if (/failed to fetch|network/i.test(m)) return 'No hay conexión. Revisa tu internet e inténtalo de nuevo.';
+    return m || 'No se pudo completar. Inténtalo de nuevo.';
+  }
+
+  function viewLogin() {
+    if (!sb) return viewError('Las cuentas todavía no están configuradas en esta web.', '🔧');
+    if (user) { navigate(takeNext() || '/mis-sorteos'); return; }
+    let mode = 'login';
+    const root = h('div', {});
+
+    function render() {
+      const msg = h('p', { class: 'form-msg', role: 'alert' });
+      const setMsg = (t, kind = 'error') => { msg.textContent = t; msg.className = `form-msg ${kind}`; };
+      const email = h('input', { type: 'email', id: 'f-email', autocomplete: 'email', inputmode: 'email', required: true, placeholder: 'tu@correo.com' });
+      const pass = h('input', {
+        type: 'password', id: 'f-pass', required: true, minlength: 8,
+        autocomplete: mode === 'login' ? 'current-password' : 'new-password',
+        placeholder: mode === 'login' ? 'Tu contraseña' : 'Mínimo 8 caracteres',
+      });
+      const submit = h('button', { type: 'submit', class: 'btn btn-primary btn-lg' }, mode === 'login' ? 'Entrar' : 'Crear cuenta');
+
+      const finish = () => { navigate(takeNext() || '/mis-sorteos'); toast('¡Hola! Has iniciado sesión 🎄', 'ok'); };
+
+      const form = h('form', {
+        novalidate: true,
+        onsubmit: async (e) => {
+          e.preventDefault();
+          const em = email.value.trim();
+          if (!/^\S+@\S+\.\S+$/.test(em)) { setMsg('Escribe un correo válido.'); shake(email); return; }
+          if (pass.value.length < 8) { setMsg('La contraseña debe tener al menos 8 caracteres.'); shake(pass); return; }
+          submit.disabled = true;
+          const old = submit.textContent;
+          submit.textContent = 'Un momento…';
+          try {
+            if (mode === 'login') {
+              const { error } = await sb.auth.signInWithPassword({ email: em, password: pass.value });
+              if (error) throw error;
+              setUser((await sb.auth.getSession()).data.session);
+              renderTopbar();
+              refreshMe();
+              finish();
+            } else {
+              const { data, error } = await sb.auth.signUp({
+                email: em, password: pass.value, options: { emailRedirectTo: location.origin + location.pathname },
+              });
+              if (error) throw error;
+              if (data.session) {
+                setUser(data.session); renderTopbar(); refreshMe(); finish();
+              } else {
+                setMsg(`¡Casi listo! Te hemos enviado un correo a ${em}. Pulsa el enlace para confirmar tu cuenta y después inicia sesión.`, 'ok');
+                form.reset();
+              }
+            }
+          } catch (err) {
+            setMsg(authMessage(err));
+            shake(form);
+          } finally {
+            submit.disabled = false;
+            submit.textContent = old;
+          }
+        },
+      },
+        h('div', { class: 'field' }, h('label', { for: 'f-email' }, 'Correo electrónico'), email),
+        h('div', { class: 'field' }, h('label', { for: 'f-pass' }, 'Contraseña'), pass),
+        msg,
+        submit,
+        mode === 'login' ? h('div', { class: 'center-row' }, h('button', {
+          type: 'button', class: 'btn-link',
+          onclick: async () => {
+            const em = email.value.trim();
+            if (!/^\S+@\S+\.\S+$/.test(em)) { setMsg('Escribe tu correo arriba y pulsa de nuevo.'); email.focus(); return; }
+            const { error } = await sb.auth.resetPasswordForEmail(em, { redirectTo: location.origin + location.pathname });
+            if (error) setMsg(authMessage(error));
+            else setMsg(`Si ${em} tiene cuenta, recibirá un correo para crear una contraseña nueva.`, 'ok');
+          },
+        }, '¿Has olvidado tu contraseña?')) : null);
+
+      const tab = (m, text) => h('button', {
+        type: 'button', role: 'tab', 'aria-selected': String(mode === m), class: `tab${mode === m ? ' on' : ''}`,
+        onclick: () => { mode = m; render(); },
+      }, text);
+
+      root.replaceChildren(
+        link('/', '← Volver', 'back'),
+        h('h1', { class: 'page-title display' }, mode === 'login' ? 'Inicia sesión' : 'Crea tu cuenta'),
+        h('p', { class: 'sub' }, 'Solo hace falta cuenta para organizar sorteos. Los participantes entran con el enlace, sin registrarse.'),
+        h('section', { class: 'card' },
+          h('div', { class: 'tabs', role: 'tablist' }, tab('login', 'Ya tengo cuenta'), tab('register', 'Soy nuevo')),
+          h('button', {
+            type: 'button', class: 'btn btn-google btn-lg',
+            onclick: async () => {
+              // Google nos devuelve a la portada: guardamos adónde ir después.
+              try { if (!localStorage.getItem(NEXT_KEY)) localStorage.setItem(NEXT_KEY, '/mis-sorteos'); } catch { /* nada */ }
+              const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
+              if (error) toast(authMessage(error), 'error');
+            },
+          }, h('span', { html: null }), 'Continuar con Google'),
+          h('div', { class: 'or' }, h('span', {}, 'o con tu correo')),
+          form));
+      const g = root.querySelector('.btn-google span');
+      if (g) g.innerHTML = GOOGLE_SVG;   // constante propia, nunca datos de usuario
+    }
+    render();
+    mount(root);
+  }
+
+  function viewNewPassword() {
+    if (!sb) return viewError('Las cuentas no están configuradas.', '🔧');
+    if (!user) return viewError('El enlace ha caducado. Vuelve a pedir el cambio de contraseña.', '⌛');
+    const msg = h('p', { class: 'form-msg', role: 'alert' });
+    const p1 = h('input', { type: 'password', id: 'f-p1', autocomplete: 'new-password', placeholder: 'Mínimo 8 caracteres' });
+    const p2 = h('input', { type: 'password', id: 'f-p2', autocomplete: 'new-password', placeholder: 'Repítela' });
+    const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-lg' }, 'Guardar contraseña');
+    mount(h('div', {},
+      h('h1', { class: 'page-title display' }, 'Nueva contraseña'),
+      h('form', {
+        class: 'card', novalidate: true,
+        onsubmit: async (e) => {
+          e.preventDefault();
+          if (p1.value.length < 8) { msg.textContent = 'Mínimo 8 caracteres.'; msg.className = 'form-msg error'; return; }
+          if (p1.value !== p2.value) { msg.textContent = 'Las contraseñas no coinciden.'; msg.className = 'form-msg error'; return; }
+          btn.disabled = true;
+          const { error } = await sb.auth.updateUser({ password: p1.value });
+          btn.disabled = false;
+          if (error) { msg.textContent = authMessage(error); msg.className = 'form-msg error'; return; }
+          toast('Contraseña cambiada ✓', 'ok');
+          navigate('/mis-sorteos');
+        },
+      },
+        h('div', { class: 'field' }, h('label', { for: 'f-p1' }, 'Nueva contraseña'), p1),
+        h('div', { class: 'field' }, h('label', { for: 'f-p2' }, 'Repite la contraseña'), p2),
+        msg, btn)));
+  }
+
+  /* ================= listados: Mis sorteos y administración ================= */
+
+  const fmtDate = (ms) => new Date(ms).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+  const modeLabel = (m) => (m === 'THEMED' ? '🎁 Con tema' : '🎅 Clásico');
+
+  function parseMoney(raw) {
+    const t = String(raw).replace(/[\s€]/g, '').replace(',', '.');
+    if (!t) return null;
+    if (!/^\d+(\.\d{1,2})?$/.test(t)) return NaN;
+    return Number(t);
+  }
+
+  async function confirmDelete(g) {
+    if (!window.confirm(`¿Eliminar «${g.title}»?\n\nSe borra para todos los participantes y no se puede deshacer.`)) return false;
+    try {
+      await api(`/games/${g.id}`, { method: 'DELETE', auth: true });
+      toast('Sorteo eliminado', 'ok');
+      return true;
+    } catch (e) { toast(e.message, 'error'); return false; }
+  }
+
+  function failView(e, next) {
+    if (e.status === 401) { needLogin(next); return; }
+    viewError(e.message, e.status === 403 ? '🔒' : '🌨️');
+  }
+
+  async function viewMyGames(rid) {
+    if (needLogin('/mis-sorteos')) return;
+    mount(loader());
+    let games;
+    try { games = (await api('/my/games', { auth: true })).games; } catch (e) { if (rid === routeId) failView(e, '/mis-sorteos'); return; }
+    if (rid !== routeId) return;
+
+    const list = h('div', { class: 'stack' });
+    function draw() {
+      if (!games.length) {
+        list.replaceChildren(h('section', { class: 'card center-msg' },
+          h('span', { class: 'big' }, '🎁'),
+          h('h2', { class: 'display' }, 'Aún no tienes sorteos'),
+          h('p', { class: 'muted' }, 'Crea el primero y comparte el enlace con los participantes.'),
+          h('div', { class: 'share-row center' }, link('/crear/simple', 'Sorteo clásico', 'btn btn-primary'), link('/crear/tema', 'Con tema de regalo', 'btn btn-gold'))));
+        return;
+      }
+      list.replaceChildren(...games.map((g) => h('section', { class: 'card game-row' },
+        h('div', { class: 'grow' },
+          h('h2', {}, g.title),
+          h('p', { class: 'muted' }, `${modeLabel(g.mode)} · ${fmtDate(g.createdAt)}${g.budget ? ' · ' + g.budget : ''}`),
+          h('p', { class: 'muted' }, `${g.drawnCount} de ${g.participantCount} han abierto su regalo`)),
+        h('div', { class: 'row-actions' },
+          link(`/a/${g.id}/${g.adminToken}`, '📋 Panel', 'btn btn-primary btn-sm'),
+          link(`/editar/${g.id}`, '✏️ Editar', 'btn btn-ghost btn-sm'),
+          h('button', {
+            class: 'btn btn-ghost btn-sm danger',
+            onclick: async () => { if (await confirmDelete(g)) { games = games.filter((x) => x.id !== g.id); draw(); } },
+          }, '🗑️ Eliminar')))));
+    }
+    draw();
+    mount(h('div', {},
+      link('/', '← Inicio', 'back'),
+      h('h1', { class: 'page-title display' }, 'Mis sorteos'),
+      h('p', { class: 'sub' }, user.email),
+      list,
+      games.length ? h('div', { class: 'share-row center' }, link('/crear/simple', '+ Sorteo clásico', 'btn btn-light btn-sm'), link('/crear/tema', '+ Con tema', 'btn btn-light btn-sm')) : null));
+  }
+
+  async function requireAdmin(next) {
+    if (needLogin(next)) return false;
+    await meP;
+    if (!isAdmin) { viewError('Esta zona es solo para el administrador.', '🔒'); return false; }
+    return true;
+  }
+
+  async function viewAdminList(rid) {
+    mount(loader());
+    if (user) await meP;
+    if (rid !== routeId) return;
+    if (!(await requireAdmin('/admin'))) return;
+    let games;
+    try { games = (await api('/admin/games', { auth: true })).games; } catch (e) { if (rid === routeId) failView(e, '/admin'); return; }
+    if (rid !== routeId) return;
+
+    const q = h('input', { type: 'text', placeholder: 'Buscar por título o correo…', 'aria-label': 'Buscar sorteos', autocomplete: 'off' });
+    const count = h('p', { class: 'muted' });
+    const list = h('div', { class: 'stack' });
+    function draw() {
+      const t = q.value.trim().toLowerCase();
+      const shown = games.filter((g) => !t || g.title.toLowerCase().includes(t) || String(g.ownerEmail || '').toLowerCase().includes(t));
+      count.textContent = `${shown.length} de ${games.length} sorteos`;
+      list.replaceChildren(...[shown.length ? shown.map((g) => h('section', { class: 'card game-row' },
+        h('div', { class: 'grow' },
+          h('h2', {}, g.title),
+          h('p', { class: 'muted' }, `${modeLabel(g.mode)} · ${fmtDate(g.createdAt)} · ${g.drawnCount}/${g.participantCount} abiertos`),
+          h('p', { class: 'muted' }, g.ownerEmail ? `👤 ${g.ownerEmail}` : '👤 Sin cuenta (creado antes de existir las cuentas)')),
+        h('div', { class: 'row-actions' },
+          link(`/admin/${g.id}`, '👁️ Ver reparto', 'btn btn-primary btn-sm'),
+          link(`/editar/${g.id}`, '✏️ Editar', 'btn btn-ghost btn-sm'),
+          h('button', {
+            class: 'btn btn-ghost btn-sm danger',
+            onclick: async () => { if (await confirmDelete(g)) { games = games.filter((x) => x.id !== g.id); draw(); } },
+          }, '🗑️ Eliminar')))) : h('p', { class: 'center-note' }, 'No hay sorteos que coincidan.')].flat());
+    }
+    q.addEventListener('input', draw);
+    draw();
+    mount(h('div', {},
+      link('/', '← Inicio', 'back'),
+      h('h1', { class: 'page-title display' }, 'Administración'),
+      h('p', { class: 'sub' }, 'Todos los sorteos activos.'),
+      h('div', { class: 'card search-card' }, q, count),
+      list));
+  }
+
+  async function viewAdminDetail(id, rid) {
+    mount(loader());
+    if (user) await meP;
+    if (rid !== routeId) return;
+    if (!(await requireAdmin(`/admin/${id}`))) return;
+    let data;
+    const load = () => api(`/admin/games/${id}`, { auth: true });
+    try { data = await load(); } catch (e) { if (rid === routeId) failView(e, `/admin/${id}`); return; }
+    if (rid !== routeId) return;
+
+    const joinUrl = `${location.origin}${location.pathname}#/g/${id}`;
+    const body = h('section', { class: 'card' });
+    let revealed = false;
+    function draw() {
+      const done = data.participants.filter((p) => p.drawn).length;
+      const toggle = h('button', {
+        class: 'btn btn-gold btn-sm',
+        onclick: () => { revealed = !revealed; draw(); },
+      }, revealed ? '🙈 Ocultar reparto' : '👁️ Mostrar a quién le toca');
+      body.replaceChildren(
+        h('div', { class: 'row-between' }, h('h2', {}, 'Quién regala a quién'), toggle),
+        h('p', { class: 'muted' }, `${done} de ${data.participants.length} han abierto su regalo. El reparto no cambia aunque edites nombres.`),
+        h('ul', { class: 'plist assign' }, data.participants.map((p) => h('li', {},
+          h('span', { class: 'nm' }, p.name),
+          h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→'),
+          h('span', { class: `nm tgt${revealed ? '' : ' blurred'}` }, p.targetName || '—'),
+          p.theme ? h('span', { class: `tag${revealed ? '' : ' blurred'}` }, `🎁 ${p.theme}`) : null,
+          h('span', { class: `status${p.drawn ? ' done' : ''}` }, p.drawn ? '✓ Abierto' : 'Pendiente'),
+          p.drawn ? h('button', {
+            class: 'btn btn-ghost btn-sm',
+            title: 'Deja que esta persona vuelva a ver su resultado',
+            onclick: async () => {
+              if (!window.confirm(`¿Dejar que ${p.name} vuelva a ver su resultado?\n\nEl reparto no cambia.`)) return;
+              try {
+                await api(`/games/${id}/admin/allow-review`, { method: 'POST', auth: true, body: { participantId: p.id } });
+                toast(`${p.name} ya puede volver a abrir su regalo`, 'ok');
+                data = await load();
+                draw();
+              } catch (e) { toast(e.message, 'error'); }
+            },
+          }, '↺') : null))));
+    }
+    draw();
+
+    mount(h('div', {},
+      link('/admin', '← Todos los sorteos', 'back'),
+      h('h1', { class: 'page-title display' }, data.title),
+      h('p', { class: 'sub' }, `${modeLabel(data.mode)} · creado el ${fmtDate(data.createdAt)} por ${data.ownerEmail || 'una persona sin cuenta'}`),
+      h('div', { class: 'stack' },
+        h('section', { class: 'card' },
+          h('div', { class: 'row-actions wide' },
+            link(`/editar/${id}`, '✏️ Editar sorteo', 'btn btn-primary btn-sm'),
+            link(`/g/${id}`, '👀 Ver como participante', 'btn btn-ghost btn-sm'),
+            h('button', { class: 'btn btn-ghost btn-sm', onclick: () => copyText(joinUrl) }, '📋 Copiar enlace'),
+            h('button', {
+              class: 'btn btn-ghost btn-sm danger',
+              onclick: async () => { if (await confirmDelete({ id, title: data.title })) navigate('/admin'); },
+            }, '🗑️ Eliminar')),
+          (data.mode === 'THEMED' || data.budget) ? h('p', { class: 'muted' },
+            data.mode === 'THEMED' ? [h('b', {}, '🎁 Temas: '), data.themes.join(' · ')] : null,
+            data.mode === 'THEMED' && data.budget ? '  ·  ' : null,
+            data.budget ? [h('b', {}, '💶 '), data.budget] : null) : null),
+        body)));
+  }
+
+  /* ================= editar un sorteo (propietario o administrador) ================= */
+
+  async function viewEdit(id, rid) {
+    if (needLogin(`/editar/${id}`)) return;
+    mount(loader());
+    let data;
+    try { data = await api(`/games/${id}/admin`, { auth: true }); } catch (e) { if (rid === routeId) failView(e, `/editar/${id}`); return; }
+    if (rid !== routeId) return;
+    await meP;
+    const back = isAdmin ? `/admin/${id}` : '/mis-sorteos';
+
+    const title = h('input', { type: 'text', id: 'f-title', maxlength: 60, value: data.title, autocomplete: 'off' });
+    const moneyIn = (label, v) => h('input', {
+      type: 'text', inputmode: 'decimal', maxlength: 8, autocomplete: 'off', placeholder: '0',
+      value: v == null ? '' : String(v).replace('.', ','), 'aria-label': `Gasto ${label.toLowerCase()} en euros`,
+    });
+    const minIn = moneyIn('Mínimo', data.budgetMin);
+    const maxIn = moneyIn('Máximo', data.budgetMax);
+    for (const i of [minIn, maxIn]) i.addEventListener('input', () => { i.value = i.value.replace(/[^\d.,]/g, ''); });
+    const mf = (label, input) => h('label', { class: 'money' }, h('span', { class: 'money-label' }, label),
+      h('span', { class: 'money-box' }, input, h('span', { class: 'cur', 'aria-hidden': 'true' }, '€')));
+    const moneyRow = h('div', { class: 'money-row' }, mf('Mínimo', minIn), h('span', { class: 'money-sep', 'aria-hidden': 'true' }, '→'), mf('Máximo', maxIn));
+
+    const themeIns = data.themes.map((t) => h('input', { type: 'text', maxlength: 80, value: t, 'aria-label': 'Tema', autocomplete: 'off' }));
+    const nameIns = data.participants.map((p) => ({
+      p, input: h('input', { type: 'text', maxlength: 40, value: p.name, 'aria-label': `Nombre de ${p.name}`, autocomplete: 'off' }),
+    }));
+
+    const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-lg' }, '💾 Guardar cambios');
+    const form = h('form', {
+      class: 'card', novalidate: true,
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const minVal = parseMoney(minIn.value);
+        const maxVal = parseMoney(maxIn.value);
+        if (Number.isNaN(minVal) || Number.isNaN(maxVal)) { toast('El gasto debe ser un número, por ejemplo 15 o 12,50', 'error'); shake(moneyRow); return; }
+        if (minVal != null && maxVal != null && minVal > maxVal) { toast('El gasto mínimo no puede ser mayor que el máximo', 'error'); shake(moneyRow); return; }
+        const names = {};
+        for (const { p, input } of nameIns) if (input.value.trim() !== p.name) names[p.id] = input.value.trim();
+        const payload = { title: title.value.trim(), budgetMin: minVal, budgetMax: maxVal, names };
+        if (themeIns.length) payload.themes = themeIns.map((i) => i.value.trim());
+        btn.disabled = true;
+        try {
+          await api(`/games/${id}`, { method: 'PATCH', auth: true, body: payload });
+          toast('Cambios guardados ✓', 'ok');
+          navigate(back);
+        } catch (err) {
+          toast(err.message, 'error');
+          btn.disabled = false;
+        }
+      },
+    },
+      h('div', { class: 'field' }, h('label', { for: 'f-title' }, 'Nombre del sorteo'), title),
+      h('div', { class: 'field' }, h('span', { class: 'label' }, '💶 Gasto por regalo'), moneyRow,
+        h('p', { class: 'hint' }, 'Déjalos vacíos para quitar el presupuesto.')),
+      themeIns.length ? h('div', { class: 'field' },
+        h('span', { class: 'label' }, '🎁 Temas de regalo'),
+        h('div', { class: 'edit-list' }, themeIns),
+        h('p', { class: 'hint' }, 'Aquí solo se corrigen los textos; no se pueden añadir ni quitar temas.')) : null,
+      h('div', { class: 'field' },
+        h('span', { class: 'label' }, '👥 Participantes'),
+        h('div', { class: 'edit-list' }, nameIns.map(({ p, input }) => h('div', { class: 'edit-item' }, input,
+          p.drawn ? h('span', { class: 'status done', title: 'Ya ha abierto su regalo' }, '✓') : null))),
+        h('p', { class: 'hint' }, 'Corrige erratas en los nombres. No se pueden añadir ni quitar personas, así nadie pierde su resultado.')),
+      btn);
+
+    mount(h('div', {},
+      link(back, '← Volver', 'back'),
+      h('h1', { class: 'page-title display' }, 'Editar sorteo'),
+      h('p', { class: 'sub' }, 'El reparto de quién regala a quién no cambia.'),
+      form,
+      h('section', { class: 'card danger-zone' },
+        h('h2', {}, 'Zona de peligro'),
+        h('p', { class: 'muted' }, 'Eliminar el sorteo lo borra para todos los participantes y no se puede deshacer.'),
+        h('button', {
+          class: 'btn btn-danger btn-sm',
+          onclick: async () => { if (await confirmDelete({ id, title: data.title })) navigate(isAdmin ? '/admin' : '/mis-sorteos'); },
+        }, '🗑️ Eliminar sorteo'))));
+  }
+
   /* ================= arranque ================= */
 
   window.addEventListener('hashchange', route);
@@ -750,5 +1272,6 @@
   window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(buildLights, 200); });
   buildLights();
   startSnow();
-  route();
+  mount(loader());
+  initAuth().catch(() => {}).finally(route);
 })();
