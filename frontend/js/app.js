@@ -36,6 +36,41 @@
     setTimeout(() => { t.classList.add('leaving'); setTimeout(() => t.remove(), 320); }, 3400);
   }
 
+  /** Cuadro de confirmación navideño (sustituye a window.confirm). Devuelve una promesa true/false. */
+  function confirmBox({ icon = '🎄', title, text, ok = 'Aceptar', cancel = 'Cancelar', danger = false }) {
+    return new Promise((resolve) => {
+      const prev = document.activeElement;
+      let done = false;
+      const close = (v) => {
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey, true);
+        back.classList.add('leaving');
+        setTimeout(() => back.remove(), 180);
+        if (prev && prev.focus) { try { prev.focus(); } catch { /* nada */ } }
+        resolve(v);
+      };
+      const bCancel = h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => close(false) }, cancel);
+      const bOk = h('button', { type: 'button', class: `btn ${danger ? 'btn-danger' : 'btn-primary'}`, onclick: () => close(true) }, ok);
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); }
+        else if (e.key === 'Tab') {   // el foco se queda dentro del cuadro
+          e.preventDefault();
+          (document.activeElement === bCancel ? bOk : bCancel).focus();
+        }
+      };
+      const back = h('div', { class: 'modal-back', onclick: (e) => { if (e.target === back) close(false); } },
+        h('div', { class: `modal${danger ? ' danger' : ''}`, role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'modal-t', 'aria-describedby': 'modal-d' },
+          h('div', { class: 'modal-icon', 'aria-hidden': 'true' }, icon),
+          h('h2', { id: 'modal-t', class: 'modal-title' }, title),
+          h('p', { id: 'modal-d', class: 'modal-text' }, text),
+          h('div', { class: 'modal-actions' }, bCancel, bOk)));
+      document.addEventListener('keydown', onKey, true);
+      document.body.append(back);
+      bCancel.focus();   // por defecto «Cancelar»: así un Intro sin querer no borra nada
+    });
+  }
+
   async function api(path, { method = 'GET', body, headers, auth } = {}) {
     let res;
     const hdrs = { 'Content-Type': 'application/json', ...(headers || {}) };
@@ -699,7 +734,7 @@
             class: 'btn btn-ghost btn-sm',
             title: 'Úsalo solo si esa persona ha perdido el acceso a su resultado',
             onclick: async () => {
-              if (!window.confirm(`¿Dejar que ${p.name} vuelva a ver su resultado?\n\nÚsalo solo si ha cambiado de móvil o ha perdido el acceso. El reparto no cambia.`)) return;
+              if (!await confirmBox({ icon: '🔑', title: `¿Dejar que ${p.name} vuelva a ver su resultado?`, text: 'Úsalo solo si ha cambiado de móvil o ha perdido el acceso. El reparto no cambia.', ok: 'Sí, permitir' })) return;
               try {
                 await api(`/games/${id}/admin/allow-review`, { method: 'POST', headers, body: { participantId: p.id } });
                 toast(`${p.name} ya puede volver a abrir su regalo`, 'ok');
@@ -1035,7 +1070,7 @@
   }
 
   async function confirmDelete(g) {
-    if (!window.confirm(`¿Eliminar «${g.title}»?\n\nSe borra para todos los participantes y no se puede deshacer.`)) return false;
+    if (!await confirmBox({ icon: '🗑️', title: `¿Eliminar «${g.title}»?`, text: 'Se borra para todos los participantes y no se puede deshacer.', ok: 'Sí, eliminar', danger: true })) return false;
     try {
       await api(`/games/${g.id}`, { method: 'DELETE', auth: true });
       toast('Sorteo eliminado', 'ok');
@@ -1165,7 +1200,7 @@
             class: 'btn btn-ghost btn-sm',
             title: 'Deja que esta persona vuelva a ver su resultado',
             onclick: async () => {
-              if (!window.confirm(`¿Dejar que ${p.name} vuelva a ver su resultado?\n\nEl reparto no cambia.`)) return;
+              if (!await confirmBox({ icon: '🔑', title: `¿Dejar que ${p.name} vuelva a ver su resultado?`, text: 'El reparto no cambia.', ok: 'Sí, permitir' })) return;
               try {
                 await api(`/games/${id}/admin/allow-review`, { method: 'POST', auth: true, body: { participantId: p.id } });
                 toast(`${p.name} ya puede volver a abrir su regalo`, 'ok');

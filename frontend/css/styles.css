@@ -396,3 +396,18 @@ input[type="text"]:focus, input[type="email"]:focus, input[type="password"]:focu
 .legal-card ul { padding-left: 20px; margin: 6px 0; }
 .legal-card a { color: var(--red-d); font-weight: 700; }
 .legal-links a { color: inherit; text-decoration: underline; }
+
+/* ---------- cuadro de confirmación ---------- */
+.modal-back { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 18px; background: rgba(4, 18, 14, .72); backdrop-filter: blur(4px); animation: modal-fade .18s ease both; }
+.modal-back.leaving { opacity: 0; transition: opacity .18s ease; }
+.modal { position: relative; width: min(100%, 420px); text-align: center; background: var(--cream); color: var(--ink); border-radius: 22px; padding: 30px 24px 22px; box-shadow: 0 30px 70px rgba(0, 0, 0, .55); overflow: hidden; animation: modal-pop .32s var(--ease) both; }
+.modal::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 10px; background: repeating-linear-gradient(-45deg, var(--red) 0 12px, #fff 12px 24px); }
+.modal.danger::before { background: repeating-linear-gradient(-45deg, #8c1420 0 12px, #fff 12px 24px); }
+.modal-icon { font-size: 2.6rem; line-height: 1; margin-bottom: 8px; }
+.modal-title { font-family: var(--font-display); font-size: 1.7rem; line-height: 1.15; color: var(--red-d); margin: 0 0 8px; overflow-wrap: anywhere; }
+.modal-text { margin: 0 0 20px; color: #5a4636; line-height: 1.45; }
+.modal-actions { display: flex; flex-wrap: wrap-reverse; justify-content: center; gap: 10px; }
+.modal-actions .btn { flex: 1 1 140px; justify-content: center; }
+@keyframes modal-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modal-pop { from { opacity: 0; transform: translateY(16px) scale(.92); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .modal, .modal-back { animation: none; } }
