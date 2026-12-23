@@ -280,7 +280,9 @@
       mine.length ? h('section', { class: 'mine' },
         h('h3', {}, 'Tus sorteos'),
         mine.map((g) => link(`/a/${g.id}/${g.token}`, [h('span', {}, `🎄 ${g.title}`), h('span', {}, 'Abrir panel →')]))) : null,
-      h('p', { class: 'foot' }, 'Cada participante descubre a quién le regala abriendo su propio regalo. 🎅')));
+      h('p', { class: 'foot' }, 'Cada participante descubre a quién le regala abriendo su propio regalo. 🎅'),
+      h('p', { class: 'foot legal-links' },
+        h('a', { href: 'privacidad.html' }, 'Privacidad'), ' · ', h('a', { href: 'condiciones.html' }, 'Condiciones'))));
   }
 
   /* ================= crear ================= */

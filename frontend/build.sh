@@ -31,7 +31,7 @@ fi
 
 rm -rf dist
 mkdir -p dist
-cp -r index.html favicon.svg css js dist/
+cp -r index.html privacidad.html condiciones.html favicon.svg css js dist/
 printf 'window.AMIGO_API_URL = "%s";\nwindow.AMIGO_SUPABASE_URL = "%s";\nwindow.AMIGO_SUPABASE_KEY = "%s";\n' "$API_URL" "$SUPABASE_URL" "$SUPABASE_PUBLISHABLE_KEY" > dist/config.js
 
 # Content-Security-Policy: solo permite hablar con el propio sitio y con el backend.

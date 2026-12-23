@@ -386,3 +386,13 @@ input[type="text"]:focus, input[type="email"]:focus, input[type="password"]:focu
 .danger-zone h2 { color: #8c1420; }
 @media (max-width: 520px) { .topbar { padding-top: 66px; } .row-actions .btn { flex: 1 1 auto; } }
 .assign .nm { flex: 1 1 0; min-width: 96px; }
+
+/* ---------- páginas legales ---------- */
+.legal .back { display: inline-block; margin-bottom: 8px; color: #f3e6c0; font-weight: 800; text-decoration: none; }
+.legal-card { padding-top: 28px; text-align: left; }
+.legal-card h2 { font-size: 1.15rem; margin: 22px 0 6px; color: var(--red-d); }
+.legal-card h2:first-child { margin-top: 0; }
+.legal-card p, .legal-card li { line-height: 1.6; color: var(--ink); }
+.legal-card ul { padding-left: 20px; margin: 6px 0; }
+.legal-card a { color: var(--red-d); font-weight: 700; }
+.legal-links a { color: inherit; text-decoration: underline; }
