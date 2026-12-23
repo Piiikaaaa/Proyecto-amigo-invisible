@@ -798,7 +798,11 @@
   }
 
   function setUser(session) {
-    user = session && session.user ? { id: session.user.id, email: session.user.email } : null;
+    if (session && session.user) {
+      const md = session.user.user_metadata || {};
+      const name = String(md.full_name || md.name || '').trim().slice(0, 60);
+      user = { id: session.user.id, email: session.user.email, name };
+    } else user = null;
     if (!user) isAdmin = false;
   }
 
@@ -825,7 +829,7 @@
       return;
     }
     bar.replaceChildren(...[
-      h('span', { class: 'who-am-i', title: user.email }, '🎅 ', user.email),
+      h('span', { class: 'who-am-i', title: user.email }, '🎅 ', user.name || user.email),
       link('/mis-sorteos', 'Mis sorteos', 'btn btn-light btn-sm'),
       isAdmin ? link('/admin', '🛡️ Administración', 'btn btn-gold btn-sm') : null,
       h('button', {
@@ -890,6 +894,9 @@
     function render() {
       const msg = h('p', { class: 'form-msg', role: 'alert' });
       const setMsg = (t, kind = 'error') => { msg.textContent = t; msg.className = `form-msg ${kind}`; };
+      const nameIn = h('input', {
+        type: 'text', id: 'f-name', autocomplete: 'name', maxlength: 60, required: true, placeholder: 'Tu nombre',
+      });
       const email = h('input', { type: 'email', id: 'f-email', autocomplete: 'email', inputmode: 'email', required: true, placeholder: 'tu@correo.com' });
       const pass = h('input', {
         type: 'password', id: 'f-pass', required: true, minlength: 8,
@@ -905,6 +912,8 @@
         onsubmit: async (e) => {
           e.preventDefault();
           const em = email.value.trim();
+          const nm = nameIn.value.trim().replace(/\s+/g, ' ');
+          if (mode === 'register' && nm.length < 2) { setMsg('Escribe tu nombre (mínimo 2 letras).'); shake(nameIn); nameIn.focus(); return; }
           if (!/^\S+@\S+\.\S+$/.test(em)) { setMsg('Escribe un correo válido.'); shake(email); return; }
           if (pass.value.length < 8) { setMsg('La contraseña debe tener al menos 8 caracteres.'); shake(pass); return; }
           submit.disabled = true;
@@ -920,7 +929,8 @@
               finish();
             } else {
               const { data, error } = await sb.auth.signUp({
-                email: em, password: pass.value, options: { emailRedirectTo: location.origin + location.pathname },
+                email: em, password: pass.value,
+                options: { emailRedirectTo: location.origin + location.pathname, data: { full_name: nm } },
               });
               if (error) throw error;
               if (data.session) {
@@ -939,6 +949,7 @@
           }
         },
       },
+        mode === 'register' ? h('div', { class: 'field' }, h('label', { for: 'f-name' }, 'Nombre'), nameIn) : null,
         h('div', { class: 'field' }, h('label', { for: 'f-email' }, 'Correo electrónico'), email),
         h('div', { class: 'field' }, h('label', { for: 'f-pass' }, 'Contraseña'), pass),
         msg,
