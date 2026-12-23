@@ -12,7 +12,23 @@ Web para organizar el amigo invisible de Navidad, en tres piezas independientes:
 Navegador ──► Static Site (Render) ──(fetch)──► API Java (Render) ──(REST + clave secreta)──► Supabase
 ```
 
-El navegador **nunca** habla con Supabase: solo el backend, con la clave secreta. Por eso nadie puede ver quién regala a quién.
+Los datos del sorteo (y el reparto) solo los toca el backend, con la clave secreta: el navegador **nunca** lee ni escribe las tablas. La única parte que el navegador sí comparte con Supabase es el **inicio de sesión** (Supabase Auth), con la clave *publicable*, que es pública por diseño.
+
+## Cuentas y panel de administración
+
+- **Organizadores:** necesitan cuenta (correo + contraseña, o Google) para crear sorteos y ver «Mis sorteos» (editar, eliminar). Los **participantes no necesitan cuenta**: entran con el enlace.
+- **Administrador:** una única cuenta, la del correo indicado en `ADMIN_EMAIL`. Ve todos los sorteos activos en `#/admin`, puede editarlos, eliminarlos y **ver quién regala a quién** (oculto por defecto hasta pulsar «Mostrar a quién le toca»). Para ser administrador el correo debe estar **confirmado**.
+- **Qué se puede editar** (organizador y administrador): título, gasto mínimo/máximo, corregir el texto de los temas y corregir nombres. No se pueden añadir ni quitar personas ni temas, y **el reparto nunca cambia**, así nadie pierde su resultado.
+- Los sorteos creados antes de existir las cuentas siguen funcionando con su enlace de organizador; solo el administrador los ve en el panel.
+
+### Configurar las cuentas (una vez)
+
+1. **Supabase → SQL Editor:** ejecuta de nuevo `supabase/schema.sql` (añade las columnas `owner_id` y `owner_email`; no borra nada).
+2. **Supabase → Authentication → Providers → Email:** activado, y deja activada la opción **Confirm email**. (Sin ella, cualquiera podría registrarse con el correo del administrador; el backend además exige correo confirmado.)
+3. **Supabase → Authentication → URL Configuration:** *Site URL* = la URL del frontend (`https://tu-frontend.onrender.com`) y, en *Redirect URLs*, esa misma URL (y `http://localhost:5173` si pruebas en local).
+4. **Google:** en [Google Cloud Console](https://console.cloud.google.com/) → *APIs y servicios → Credenciales → Crear credenciales → ID de cliente de OAuth* → tipo **Aplicación web**. En *URI de redireccionamiento autorizados* pega la *Callback URL* que te muestra Supabase en *Authentication → Providers → Google* (`https://xxxx.supabase.co/auth/v1/callback`). Copia el *Client ID* y el *Client secret* a esa misma pantalla de Supabase y activa el proveedor.
+5. **Correos:** el servidor de correo por defecto de Supabase es solo para pruebas (muy limitado y, normalmente, solo envía a miembros de tu proyecto). Para que los usuarios reales reciban el correo de confirmación configura un SMTP propio en *Authentication → SMTP Settings* (Brevo, Resend, etc.). Google no necesita correos.
+6. **Render:** añade las variables nuevas (tabla de abajo) y **redespliega** backend y frontend.
 
 ## Los dos modos
 
@@ -52,6 +68,9 @@ Sube esta carpeta tal cual (con `render.yaml` en la raíz) a un repositorio.
 | `SUPABASE_SECRET_KEY` | api | tu `sb_secret_…` |
 | `API_URL` | frontend | URL pública del backend, p. ej. `https://amigo-invisible-api.onrender.com` |
 | `CORS_ORIGINS` | api | URL pública del frontend, p. ej. `https://amigo-invisible.onrender.com` |
+| `SUPABASE_PUBLISHABLE_KEY` | api **y** frontend | tu `sb_publishable_…` (Supabase → Settings → API Keys). Es pública |
+| `ADMIN_EMAIL` | api | tu correo: esa cuenta es la administradora |
+| `SUPABASE_URL` | frontend | la misma URL de Supabase (también en el frontend, para el inicio de sesión) |
 
 3. **Ojo con las URLs:** Render te las muestra al crear cada servicio. Si no coinciden con las que escribiste (el nombre ya estaba cogido), corrige `API_URL` y `CORS_ORIGINS` en *Environment* y **redespliega** (en el frontend es obligatorio redesplegar: la URL se incrusta al construir).
 4. Abre la URL del frontend. Listo.
@@ -68,27 +87,24 @@ Sube esta carpeta tal cual (con `render.yaml` en la raíz) a un repositorio.
 
 ## Desarrollo en local
 
-Necesitas JDK 17+ y cualquier servidor de ficheros estáticos (Python sirve).
+Necesitas JDK 17+, cualquier servidor de ficheros estáticos (Python sirve) y, para crear sorteos, **un proyecto de Supabase** (las cuentas viven en Supabase Auth; sin él no hay inicio de sesión).
 
 ```sh
-# Terminal 1: API (guarda en un fichero, sin Supabase)
-cd backend && ./run.sh            # Windows: run.bat     → http://localhost:8080
+# Terminal 1: API contra tu Supabase
+cd backend
+export SUPABASE_URL=https://xxxx.supabase.co SUPABASE_SECRET_KEY=sb_secret_... \
+       SUPABASE_PUBLISHABLE_KEY=sb_publishable_... ADMIN_EMAIL=tu@correo.com
+./run.sh                          # Windows: run.bat     → http://localhost:8080
 
-# Terminal 2: frontend
+# Terminal 2: frontend (edita antes frontend/config.js: pon AMIGO_SUPABASE_URL y AMIGO_SUPABASE_KEY)
 cd frontend && python3 -m http.server 5173     → http://localhost:5173
 ```
 
-`frontend/config.js` apunta por defecto a `http://localhost:8080`, y `run.sh` permite el origen `http://localhost:5173` por CORS.
+`frontend/config.js` apunta por defecto a `http://localhost:8080`, y `run.sh` permite el origen `http://localhost:5173` por CORS. Añade `http://localhost:5173` a *Redirect URLs* en Supabase (Authentication → URL Configuration) para que Google y los correos puedan volver a tu máquina.
 
-Para probar contra tu Supabase real en local:
+Tests (sorteo, cuentas, permisos y panel de administración): `cd backend && ./test.sh`
 
-```sh
-SUPABASE_URL=https://xxxx.supabase.co SUPABASE_SECRET_KEY=sb_secret_... ./run.sh
-```
-
-Tests del sorteo: `cd backend && ./test.sh`
-
-Para ver cómo queda el build de producción: `cd frontend && API_URL=http://localhost:8080 sh build.sh` (genera `frontend/dist`).
+Para ver cómo queda el build de producción: `cd frontend && API_URL=http://localhost:8080 SUPABASE_URL=https://xxxx.supabase.co SUPABASE_PUBLISHABLE_KEY=sb_publishable_... sh build.sh` (genera `frontend/dist`).
 
 ## Mantenerlo despierto (planes gratuitos)
 
@@ -104,6 +120,9 @@ Para ver cómo queda el build de producción: `cd frontend && API_URL=http://loc
 | `PORT` | `8080` | Render lo define solo |
 | `SUPABASE_URL` | – | Activa el almacenamiento en Supabase |
 | `SUPABASE_SECRET_KEY` | – | Clave secreta. Solo en el backend |
+| `SUPABASE_PUBLISHABLE_KEY` | clave secreta | Clave publicable, para validar las sesiones de usuario |
+| `ADMIN_EMAIL` | – | Correo(s) del administrador (separados por comas). Sin él, nadie entra al panel |
+| `AUTH` | auto | `supabase`, o `dev` (solo pruebas locales: el token es `dev:correo`) |
 | `CORS_ORIGINS` | – | Orígenes del frontend permitidos, separados por comas (`*` solo para pruebas) |
 | `STORAGE` | auto | `supabase` o `file` (fichero, solo desarrollo) |
 | `AMIGO_RETENTION_DAYS` | `120` | Días que se conserva un sorteo (`0` = siempre) |
@@ -115,11 +134,19 @@ Para ver cómo queda el build de producción: `cd frontend && API_URL=http://loc
 |---|---|---|
 | `GET` | `/api/health` | Comprobación de salud (no toca la base de datos) |
 | `GET` | `/api/keepalive` | Hace una consulta mínima a Supabase (200, o 503 si falla) |
-| `POST` | `/api/games` | Crea un sorteo (`title, mode, participants, themes, budgetMin, budgetMax`) → `{id, adminToken}` |
+| `GET` | `/api/me` | 🔑 Mi cuenta y si soy administrador |
+| `GET` | `/api/my/games` | 🔑 Mis sorteos |
+| `POST` | `/api/games` | 🔑 Crea un sorteo (`title, mode, participants, themes, budgetMin, budgetMax`) → `{id, adminToken}` |
+| `PATCH` | `/api/games/{id}` | 🔑 Edita título, gasto, temas (solo renombrar) y nombres (`names: {id: nuevo}`). Propietario o administrador |
+| `DELETE` | `/api/games/{id}` | 🔑 Elimina el sorteo. Propietario o administrador |
+| `GET` | `/api/admin/games` | 🛡️ Todos los sorteos |
+| `GET` | `/api/admin/games/{id}` | 🛡️ Detalle con el reparto |
 | `GET` | `/api/games/{id}` | Datos públicos (nunca el reparto) |
 | `POST` | `/api/games/{id}/draw` | `{participantId, token?}` → resultado (409 si ya abierto sin token válido) |
 | `GET` | `/api/games/{id}/admin` | Estado para el organizador (cabecera `X-Admin-Token`) |
 | `POST` | `/api/games/{id}/admin/allow-review` | `{participantId}` permite volver a ver (cabecera `X-Admin-Token`) |
+
+🔑 = cabecera `Authorization: Bearer <token de sesión de Supabase>`; 🛡️ = además solo el administrador. El backend valida cada token preguntando a Supabase Auth (`/auth/v1/user`) y lo recuerda 60 s.
 
 ## Enlaces
 
@@ -128,4 +155,6 @@ Los enlaces usan `#` (`https://tu-sitio/#/g/abc123`). Así funcionan en cualquie
 ## Límites conocidos
 
 - Quien conozca el enlace puede elegir el nombre de otra persona antes que ella; el organizador puede usar «Permitir ver de nuevo». Se puede añadir un PIN por participante si hace falta.
-- Hay un límite de 20 sorteos por hora y por IP.
+- Hay un límite de 20 sorteos por hora y por cuenta.
+- El administrador puede ver quién regala a quién (por eso el panel lo oculta hasta pedirlo). Los participantes no ven ningún aviso al respecto.
+- Si cambias el correo de la cuenta administradora en Supabase, actualiza `ADMIN_EMAIL`.

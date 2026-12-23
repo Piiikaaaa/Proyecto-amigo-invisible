@@ -6,7 +6,9 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 
@@ -43,6 +45,11 @@ final class GameService {
 
     Game create(String title, String modeRaw, List<String> rawNames,
                 List<String> rawThemes, Double budgetMin, Double budgetMax) {
+        return create(null, title, modeRaw, rawNames, rawThemes, budgetMin, budgetMax);
+    }
+
+    Game create(Auth.User owner, String title, String modeRaw, List<String> rawNames,
+                List<String> rawThemes, Double budgetMin, Double budgetMax) {
 
         Game.Mode mode;
         try {
@@ -77,16 +84,11 @@ final class GameService {
             g.themes.addAll(themes);
         }
 
-        // Gasto mínimo y máximo (opcionales, en ambos modos). Un mínimo de 0 equivale a «sin mínimo».
-        Double min = money(budgetMin, "mínimo");
-        Double max = money(budgetMax, "máximo");
-        if (min != null && min == 0) min = null;
-        if (max != null && max <= 0) throw new ApiException(400, "El gasto máximo debe ser mayor que 0.");
-        if (min != null && max != null && min > max)
-            throw new ApiException(400, "El gasto mínimo no puede ser mayor que el máximo.");
-        g.budgetMin = min;
-        g.budgetMax = max;
-        g.budget = formatBudget(min, max);
+        applyBudget(g, budgetMin, budgetMax);
+        if (owner != null) {
+            g.ownerId = owner.id();
+            g.ownerEmail = owner.email();
+        }
 
         for (int i = 0; i < names.size(); i++) {
             Game.Participant p = new Game.Participant();
@@ -114,6 +116,19 @@ final class GameService {
         return g;
     }
 
+    /** Gasto mínimo y máximo (opcionales, en ambos modos). Un mínimo de 0 equivale a «sin mínimo». */
+    private static void applyBudget(Game g, Double budgetMin, Double budgetMax) {
+        Double min = money(budgetMin, "mínimo");
+        Double max = money(budgetMax, "máximo");
+        if (min != null && min == 0) min = null;
+        if (max != null && max <= 0) throw new ApiException(400, "El gasto máximo debe ser mayor que 0.");
+        if (min != null && max != null && min > max)
+            throw new ApiException(400, "El gasto mínimo no puede ser mayor que el máximo.");
+        g.budgetMin = min;
+        g.budgetMax = max;
+        g.budget = formatBudget(min, max);
+    }
+
     /** Comprobación de que el almacenamiento responde. Lanza StorageException si no. */
     void ping() { repo.ping(); }
 
@@ -129,6 +144,96 @@ final class GameService {
         Game g = get(id);
         if (!safeEquals(g.adminToken, adminToken)) throw new ApiException(403, "El enlace de organizador no es válido.");
         return g;
+    }
+
+    // ---------- cuentas: listar, editar, borrar ----------
+
+    List<Game> listMine(Auth.User u) { return repo.listByOwner(u.id()); }
+
+    List<Game> listAll() { return repo.listAll(); }
+
+    /**
+     * Edita datos del sorteo SIN tocar el reparto: título, presupuesto, textos de los temas y nombres
+     * (para corregir erratas). No se pueden añadir ni quitar participantes ni temas.
+     *
+     * @param budgetGiven si es false se deja el presupuesto como está
+     * @param themes      null = sin cambios; si no, debe tener tantos elementos como temas hay (se renombran por posición)
+     * @param names       id de participante → nombre nuevo (solo los que cambian)
+     */
+    Game update(Game g, String title, boolean budgetGiven, Double budgetMin, Double budgetMax,
+                List<String> themes, Map<String, String> names) {
+
+        // 1) Validar todo antes de guardar nada.
+        String newTitle = g.title;
+        if (title != null) {
+            newTitle = clean(title, MAX_TITLE);
+            if (newTitle.isEmpty()) newTitle = "Amigo invisible";
+        }
+
+        Game budgetHolder = new Game();
+        budgetHolder.budgetMin = g.budgetMin;
+        budgetHolder.budgetMax = g.budgetMax;
+        budgetHolder.budget = g.budget;
+        if (budgetGiven) applyBudget(budgetHolder, budgetMin, budgetMax);
+
+        Map<String, String> themeRename = new LinkedHashMap<>();
+        List<String> newThemes = new ArrayList<>(g.themes);
+        if (themes != null) {
+            if (g.mode != Game.Mode.THEMED) throw new ApiException(400, "Este sorteo no tiene temas.");
+            if (themes.size() != g.themes.size())
+                throw new ApiException(400, "Solo se pueden corregir los textos de los temas; no añadir ni quitar.");
+            List<String> cleaned = cleanList(themes, MAX_THEME, "tema");
+            if (cleaned.size() != g.themes.size()) throw new ApiException(400, "Los temas no pueden quedar vacíos.");
+            Set<String> tseen = new HashSet<>();
+            for (String t : cleaned)
+                if (!tseen.add(t.toLowerCase(Locale.ROOT))) throw new ApiException(400, "El tema «" + t + "» está repetido.");
+            for (int i = 0; i < cleaned.size(); i++) themeRename.put(g.themes.get(i), cleaned.get(i));
+            newThemes = cleaned;
+        }
+
+        Map<String, String> newNames = new LinkedHashMap<>();
+        for (Game.Participant p : g.participants) newNames.put(p.id, p.name);
+        if (names != null) {
+            for (Map.Entry<String, String> e : names.entrySet()) {
+                if (g.participant(e.getKey()) == null) throw new ApiException(404, "Esa persona no está en este sorteo.");
+                String n = clean(e.getValue(), MAX_NAME);
+                if (n.isEmpty()) throw new ApiException(400, "Los nombres no pueden quedar vacíos.");
+                newNames.put(e.getKey(), n);
+            }
+            Set<String> seen = new HashSet<>();
+            for (String n : newNames.values())
+                if (!seen.add(n.toLowerCase(Locale.ROOT)))
+                    throw new ApiException(400, "El nombre «" + n + "» está repetido. Cada participante debe tener un nombre distinto.");
+        }
+
+        // 2) Guardar. El reparto (targetId) no se toca en ningún caso.
+        boolean gameChanged = !newTitle.equals(g.title)
+                || !java.util.Objects.equals(budgetHolder.budgetMin, g.budgetMin)
+                || !java.util.Objects.equals(budgetHolder.budgetMax, g.budgetMax)
+                || !newThemes.equals(g.themes);
+        if (gameChanged) {
+            g.title = newTitle;
+            g.budgetMin = budgetHolder.budgetMin;
+            g.budgetMax = budgetHolder.budgetMax;
+            g.budget = budgetHolder.budget;
+            g.themes.clear();
+            g.themes.addAll(newThemes);
+            repo.updateGame(g);
+        }
+        for (Game.Participant p : g.participants) {
+            String nn = newNames.get(p.id);
+            String nt = p.theme == null ? null : themeRename.getOrDefault(p.theme, p.theme);
+            if (!nn.equals(p.name) || !java.util.Objects.equals(nt, p.theme)) {
+                repo.updateParticipant(g.id, p.id, nn, nt);
+                p.name = nn;
+                p.theme = nt;
+            }
+        }
+        return g;
+    }
+
+    void delete(Game g) {
+        repo.delete(g.id);
     }
 
     // ---------- sacar amigo invisible ----------
@@ -159,7 +264,10 @@ final class GameService {
 
     /** El organizador permite que alguien vuelva a ver su resultado (p. ej. cambió de móvil). El reparto no cambia. */
     void allowReview(String gameId, String adminToken, String participantId) {
-        Game g = admin(gameId, adminToken);
+        allowReview(admin(gameId, adminToken), participantId);
+    }
+
+    void allowReview(Game g, String participantId) {
         Game.Participant p = g.participant(participantId);
         if (p == null) throw new ApiException(404, "Esa persona no está en este sorteo.");
         repo.clearDraw(g.id, p.id);

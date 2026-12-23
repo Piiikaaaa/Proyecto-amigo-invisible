@@ -26,6 +26,9 @@ final class Game {
 
     String id;
     String adminToken;
+    /** Cuenta del organizador (id de Supabase Auth). Null en sorteos creados antes de existir las cuentas. */
+    String ownerId;
+    String ownerEmail;
     String title;
     /** Texto legible del presupuesto (derivado de budgetMin/budgetMax), p. ej. «Entre 10 € y 20 €». */
     String budget;
@@ -54,6 +57,8 @@ final class Game {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", id);
         m.put("adminToken", adminToken);
+        m.put("ownerId", ownerId);
+        m.put("ownerEmail", ownerEmail);
         m.put("title", title);
         m.put("budget", budget);
         m.put("budgetMin", budgetMin);
@@ -81,6 +86,8 @@ final class Game {
         Game g = new Game();
         g.id = (String) m.get("id");
         g.adminToken = (String) m.get("adminToken");
+        g.ownerId = (String) m.get("ownerId");
+        g.ownerEmail = (String) m.get("ownerEmail");
         g.title = (String) m.get("title");
         g.budget = (String) m.get("budget");
         g.budgetMin = m.get("budgetMin") instanceof Number n1 ? n1.doubleValue() : null;

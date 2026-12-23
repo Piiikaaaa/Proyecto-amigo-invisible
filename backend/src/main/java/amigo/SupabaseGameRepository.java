@@ -87,6 +87,55 @@ final class SupabaseGameRepository implements GameRepository {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
+    public List<Game> listByOwner(String ownerId) {
+        requireSafe(ownerId);
+        return list("&owner_id=eq." + enc(ownerId));
+    }
+
+    @Override
+    public List<Game> listAll() {
+        return list("");
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Game> list(String filter) {
+        String body = send("GET", "/games?select=*,participants(*)&order=created_at.desc&limit=1000" + filter, null, null);
+        List<Game> out = new ArrayList<>();
+        for (Object o : (List<Object>) Json.parse(body)) out.add(fromRow((Map<String, Object>) o));
+        return out;
+    }
+
+    @Override
+    public void updateGame(Game g) {
+        requireSafe(g.id);
+        Map<String, Object> patch = new LinkedHashMap<>();
+        patch.put("title", g.title);
+        patch.put("budget_min", g.budgetMin);
+        patch.put("budget_max", g.budgetMax);
+        patch.put("budget", g.budget);
+        patch.put("themes", new ArrayList<>(g.themes));
+        send("PATCH", "/games?id=eq." + enc(g.id), Json.write(patch), "return=minimal");
+    }
+
+    @Override
+    public void updateParticipant(String gameId, String participantId, String name, String theme) {
+        requireSafe(gameId, participantId);
+        Map<String, Object> patch = new LinkedHashMap<>();
+        patch.put("name", name);
+        patch.put("theme", theme);
+        send("PATCH", "/participants?game_id=eq." + enc(gameId) + "&id=eq." + enc(participantId),
+                Json.write(patch), "return=minimal");
+    }
+
+    @Override
+    public boolean delete(String id) {
+        requireSafe(id);
+        String body = send("DELETE", "/games?id=eq." + enc(id) + "&select=id", null, "return=representation");
+        return !((List<?>) Json.parse(body)).isEmpty();
+    }
+
+    @Override
     public void ping() {
         send("GET", "/games?select=id&limit=1", null, null);
     }
@@ -104,6 +153,8 @@ final class SupabaseGameRepository implements GameRepository {
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("id", g.id);
         r.put("admin_token", g.adminToken);
+        r.put("owner_id", g.ownerId);
+        r.put("owner_email", g.ownerEmail);
         r.put("title", g.title);
         r.put("mode", g.mode.name());
         r.put("budget_min", g.budgetMin);
@@ -132,6 +183,8 @@ final class SupabaseGameRepository implements GameRepository {
         Game g = new Game();
         g.id = (String) r.get("id");
         g.adminToken = (String) r.get("admin_token");
+        g.ownerId = (String) r.get("owner_id");
+        g.ownerEmail = (String) r.get("owner_email");
         g.title = (String) r.get("title");
         g.mode = Game.Mode.valueOf((String) r.get("mode"));
         g.budget = (String) r.get("budget");

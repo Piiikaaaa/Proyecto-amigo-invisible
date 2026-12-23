@@ -18,6 +18,21 @@ interface GameRepository {
     /** Quita la marca de «abierto» (el reparto no cambia). */
     void clearDraw(String gameId, String participantId);
 
+    /** Sorteos de una cuenta, del más reciente al más antiguo. */
+    java.util.List<Game> listByOwner(String ownerId);
+
+    /** Todos los sorteos (panel de administración), del más reciente al más antiguo. */
+    java.util.List<Game> listAll();
+
+    /** Actualiza los datos del sorteo (título, presupuesto, temas). No toca participantes ni reparto. */
+    void updateGame(Game g);
+
+    /** Cambia el nombre y el tema de un participante. El reparto (targetId) nunca se modifica. */
+    void updateParticipant(String gameId, String participantId, String name, String theme);
+
+    /** Elimina un sorteo con todos sus participantes. Devuelve false si no existía. */
+    boolean delete(String id);
+
     /** Consulta mínima para comprobar que el almacenamiento responde (y mantener activa la base de datos). */
     void ping();
 

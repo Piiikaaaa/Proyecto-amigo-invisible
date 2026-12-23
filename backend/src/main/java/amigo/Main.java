@@ -17,6 +17,9 @@ import java.util.concurrent.TimeUnit;
  *   STORAGE                "supabase" o "file" (por defecto: supabase si hay SUPABASE_URL, si no file)
  *   AMIGO_DATA_FILE        fichero JSON para STORAGE=file (por defecto data/games.json)
  *   AMIGO_RETENTION_DAYS   días que se conserva un sorteo (por defecto 120; 0 = para siempre)
+ *   SUPABASE_PUBLISHABLE_KEY  clave publicable (sb_publishable_… o anon). Opcional: se usa para validar sesiones
+ *   ADMIN_EMAIL            correo(s) del administrador, separados por comas (deben tener el correo confirmado)
+ *   AUTH                   "supabase" (por defecto con SUPABASE_URL) o "dev" (solo pruebas: token «dev:correo»)
  *   TRUST_PROXY            "true" detrás de un proxy que envía X-Forwarded-For (Render: sí)
  */
 public final class Main {
@@ -29,13 +32,41 @@ public final class Main {
         Set<String> cors = parseOrigins(env("CORS_ORIGINS", ""));
 
         GameRepository repo = createRepository();
-        HttpApp app = new HttpApp(port, new GameService(repo), trustProxy, cors);
+        Auth.Authenticator authenticator = createAuthenticator();
+        Auth.Admins admins = new Auth.Admins(parseOrigins(env("ADMIN_EMAIL", "")));
+        HttpApp app = new HttpApp(port, new GameService(repo), trustProxy, cors, authenticator, admins);
         Runtime.getRuntime().addShutdownHook(new Thread(app::stop));
         app.start();
         schedulePurge(repo, retention);
 
         System.out.println("Amigo Invisible (API) escuchando en el puerto " + app.port());
+        System.out.println(admins.isEmpty()
+                ? "Aviso: ADMIN_EMAIL no está definido; nadie podrá usar el panel de administración."
+                : "Administrador configurado.");
         System.out.println("CORS permitido para: " + (cors.isEmpty() ? "(nadie: solo mismo origen)" : cors));
+    }
+
+    private static Auth.Authenticator createAuthenticator() {
+        String url = env("SUPABASE_URL", "");
+        String secret = env("SUPABASE_SECRET_KEY", env("SUPABASE_SERVICE_ROLE_KEY", ""));
+        String mode = env("AUTH", url.isEmpty() ? "none" : "supabase").toLowerCase();
+        switch (mode) {
+            case "supabase" -> {
+                String key = env("SUPABASE_PUBLISHABLE_KEY", env("SUPABASE_ANON_KEY", secret));
+                if (url.isEmpty() || key.isEmpty())
+                    throw new IllegalStateException("AUTH=supabase requiere SUPABASE_URL y una clave");
+                System.out.println("Cuentas: Supabase Auth");
+                return new Auth.SupabaseAuthenticator(url, key);
+            }
+            case "dev" -> {
+                System.out.println("Cuentas: MODO DESARROLLO (token «dev:correo»). No usar en producción.");
+                return new Auth.DevAuthenticator();
+            }
+            default -> {
+                System.out.println("Cuentas: desactivadas (no se podrán crear sorteos).");
+                return null;
+            }
+        }
     }
 
     private static GameRepository createRepository() {

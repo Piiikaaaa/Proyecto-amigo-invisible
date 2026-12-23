@@ -8,6 +8,8 @@
 create table if not exists public.games (
   id          text primary key,
   admin_token text        not null,
+  owner_id    text,                                 -- cuenta del organizador (id de Supabase Auth)
+  owner_email text,
   title       text        not null,
   mode        text        not null check (mode in ('SIMPLE', 'THEMED')),
   budget_min  numeric(10, 2),
@@ -30,7 +32,12 @@ create table if not exists public.participants (
   primary key (game_id, id)
 );
 
+-- Si la tabla ya existía de antes (sin cuentas), añade las columnas nuevas.
+alter table public.games add column if not exists owner_id    text;
+alter table public.games add column if not exists owner_email text;
+
 create index if not exists games_created_at_idx on public.games (created_at);
+create index if not exists games_owner_idx      on public.games (owner_id);
 
 -- ------------------------------------------------------------
 -- SEGURIDAD

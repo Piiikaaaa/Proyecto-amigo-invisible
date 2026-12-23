@@ -26,23 +26,34 @@ final class HttpApp {
     private static final int CREATE_LIMIT_PER_HOUR = 20;
 
     private final GameService service;
+    private final Auth.Authenticator auth;
+    private final Auth.Admins admins;
     private final HttpServer server;
+    private final java.util.concurrent.ExecutorService executor;
     private final boolean trustProxy;
     private final Set<String> corsOrigins;
     private final Map<String, Deque<Long>> createLog = new ConcurrentHashMap<>();
 
     HttpApp(int port, GameService service, boolean trustProxy, Set<String> corsOrigins) throws IOException {
+        this(port, service, trustProxy, corsOrigins, null, new Auth.Admins(Set.of()));
+    }
+
+    HttpApp(int port, GameService service, boolean trustProxy, Set<String> corsOrigins,
+            Auth.Authenticator auth, Auth.Admins admins) throws IOException {
         this.service = service;
+        this.auth = auth;
+        this.admins = admins;
         this.trustProxy = trustProxy;
         this.corsOrigins = corsOrigins;
         this.server = HttpServer.create(new InetSocketAddress(port), 0);
         this.server.createContext("/", this::handle);
-        this.server.setExecutor(Executors.newFixedThreadPool(16));
+        this.executor = Executors.newFixedThreadPool(16);
+        this.server.setExecutor(executor);
     }
 
     void start() { server.start(); }
 
-    void stop() { server.stop(1); }
+    void stop() { server.stop(1); executor.shutdown(); }
 
     int port() { return server.getAddress().getPort(); }
 
@@ -95,6 +106,37 @@ final class HttpApp {
             sendJson(ex, 200, Map.of("status", "ok", "storage", "ok"));
             return;
         }
+        // GET /api/me: quién soy (cuenta y si soy administrador)
+        if (path.equals("me") && method.equals("GET")) {
+            Auth.User u = requireUser(ex);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", u.id());
+            m.put("email", u.email());
+            m.put("isAdmin", admins.isAdmin(u));
+            sendJson(ex, 200, m);
+            return;
+        }
+        // GET /api/my/games: «Mis sorteos»
+        if (path.equals("my/games") && method.equals("GET")) {
+            Auth.User u = requireUser(ex);
+            sendJson(ex, 200, Map.of("games", summaries(service.listMine(u), false)));
+            return;
+        }
+        // Panel de administración (solo el administrador)
+        if (seg.length >= 2 && seg[0].equals("admin") && seg[1].equals("games")) {
+            Auth.User u = requireUser(ex);
+            if (!admins.isAdmin(u)) throw new ApiException(403, "Solo el administrador puede ver esto.");
+            // GET /api/admin/games
+            if (seg.length == 2 && method.equals("GET")) {
+                sendJson(ex, 200, Map.of("games", summaries(service.listAll(), true)));
+                return;
+            }
+            // GET /api/admin/games/{id}: incluye quién regala a quién
+            if (seg.length == 3 && method.equals("GET")) {
+                sendJson(ex, 200, assignmentsView(service.get(seg[2])));
+                return;
+            }
+        }
         if (seg.length >= 1 && seg[0].equals("games")) {
             // POST /api/games
             if (seg.length == 1 && method.equals("POST")) { createGame(ex); return; }
@@ -102,17 +144,25 @@ final class HttpApp {
                 String id = seg[1];
                 // GET /api/games/{id}
                 if (seg.length == 2 && method.equals("GET")) { sendJson(ex, 200, publicView(service.get(id))); return; }
+                // PATCH /api/games/{id}: editar datos y nombres (propietario o administrador)
+                if (seg.length == 2 && method.equals("PATCH")) { updateGame(ex, id); return; }
+                // DELETE /api/games/{id}
+                if (seg.length == 2 && method.equals("DELETE")) {
+                    service.delete(manageable(ex, id, false));
+                    sendJson(ex, 200, Map.of("ok", true));
+                    return;
+                }
                 // POST /api/games/{id}/draw
                 if (seg.length == 3 && seg[2].equals("draw") && method.equals("POST")) { draw(ex, id); return; }
                 // GET /api/games/{id}/admin
                 if (seg.length == 3 && seg[2].equals("admin") && method.equals("GET")) {
-                    sendJson(ex, 200, adminView(service.admin(id, ex.getRequestHeaders().getFirst("X-Admin-Token"))));
+                    sendJson(ex, 200, adminView(manageable(ex, id, true)));
                     return;
                 }
                 // POST /api/games/{id}/admin/allow-review
                 if (seg.length == 4 && seg[2].equals("admin") && seg[3].equals("allow-review") && method.equals("POST")) {
                     Map<String, Object> body = readBody(ex);
-                    service.allowReview(id, ex.getRequestHeaders().getFirst("X-Admin-Token"), str(body.get("participantId")));
+                    service.allowReview(manageable(ex, id, true), str(body.get("participantId")));
                     sendJson(ex, 200, Map.of("ok", true));
                     return;
                 }
@@ -124,16 +174,35 @@ final class HttpApp {
     // ------------------------------------------------------------------ endpoints
 
     private void createGame(HttpExchange ex) throws IOException {
-        if (!allowCreate(clientIp(ex)))
+        Auth.User owner = requireUser(ex);
+        if (!allowCreate(owner.id()))
             throw new ApiException(429, "Has creado muchos sorteos seguidos. Espera un rato e inténtalo de nuevo.");
         Map<String, Object> b = readBody(ex);
-        Game g = service.create(str(b.get("title")), str(b.get("mode")),
+        Game g = service.create(owner, str(b.get("title")), str(b.get("mode")),
                 strList(b.get("participants")), strList(b.get("themes")),
                 num(b.get("budgetMin")), num(b.get("budgetMax")));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", g.id);
         out.put("adminToken", g.adminToken);
         sendJson(ex, 201, out);
+    }
+
+    private void updateGame(HttpExchange ex, String id) throws IOException {
+        Game g = manageable(ex, id, false);
+        Map<String, Object> b = readBody(ex);
+        Map<String, String> names = null;
+        if (b.get("names") != null) {
+            if (!(b.get("names") instanceof Map<?, ?> nm)) throw new ApiException(400, "Datos no válidos.");
+            names = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : nm.entrySet()) {
+                if (!(e.getKey() instanceof String k) || !(e.getValue() instanceof String v)) throw new ApiException(400, "Datos no válidos.");
+                names.put(k, v);
+            }
+        }
+        boolean budgetGiven = b.containsKey("budgetMin") || b.containsKey("budgetMax");
+        List<String> themes = b.get("themes") == null ? null : strList(b.get("themes"));
+        service.update(g, str(b.get("title")), budgetGiven, num(b.get("budgetMin")), num(b.get("budgetMax")), themes, names);
+        sendJson(ex, 200, adminView(g));
     }
 
     private void draw(HttpExchange ex, String id) throws IOException {
@@ -170,6 +239,45 @@ final class HttpApp {
         return m;
     }
 
+    /** Vista del administrador: incluye el reparto (quién regala a quién). Solo para /api/admin/games/{id}. */
+    private Map<String, Object> assignmentsView(Game g) {
+        Map<String, Object> m = adminView(g);
+        m.put("ownerEmail", g.ownerEmail);
+        List<Object> list = new ArrayList<>();
+        for (Game.Participant p : g.participants) {
+            Game.Participant t = g.participant(p.targetId);
+            Map<String, Object> pm = new LinkedHashMap<>();
+            pm.put("id", p.id);
+            pm.put("name", p.name);
+            pm.put("drawn", p.drawn());
+            pm.put("targetId", p.targetId);
+            pm.put("targetName", t == null ? null : t.name);
+            pm.put("theme", p.theme);
+            list.add(pm);
+        }
+        m.put("participants", list);
+        return m;
+    }
+
+    /** Resumen para listados. El token de organizador solo se entrega a quien ya puede gestionar el sorteo. */
+    private List<Object> summaries(List<Game> games, boolean forAdmin) {
+        List<Object> out = new ArrayList<>();
+        for (Game g : games) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", g.id);
+            m.put("adminToken", g.adminToken);
+            m.put("title", g.title);
+            m.put("mode", g.mode.name());
+            m.put("budget", g.budget);
+            m.put("createdAt", g.createdAt);
+            m.put("participantCount", g.participants.size());
+            m.put("drawnCount", g.drawnCount());
+            if (forAdmin) m.put("ownerEmail", g.ownerEmail);
+            out.add(m);
+        }
+        return out;
+    }
+
     private List<Object> participantList(Game g) {
         List<Object> list = new ArrayList<>();
         for (Game.Participant p : g.participants) {
@@ -180,6 +288,35 @@ final class HttpApp {
             list.add(pm);
         }
         return list;
+    }
+
+    // ------------------------------------------------------------------ cuentas
+
+    /** Usuario de la cabecera «Authorization: Bearer …»; 401 si falta o no es válido. */
+    private Auth.User requireUser(HttpExchange ex) {
+        String h = ex.getRequestHeaders().getFirst("Authorization");
+        if (h == null || !h.regionMatches(true, 0, "Bearer ", 0, 7) || h.length() < 8)
+            throw new ApiException(401, "Inicia sesión para continuar.");
+        if (auth == null) throw new ApiException(503, "Las cuentas no están configuradas en el servidor.");
+        Auth.User u = auth.verify(h.substring(7).trim());
+        if (u == null) throw new ApiException(401, "Tu sesión ha caducado. Vuelve a iniciar sesión.");
+        return u;
+    }
+
+    /**
+     * Sorteo que quien llama puede gestionar: con el enlace de organizador (X-Admin-Token, sorteos antiguos
+     * y enlaces ya compartidos), o con sesión iniciada siendo su propietario o el administrador.
+     *
+     * @param allowToken si el enlace de organizador basta (el borrado y la edición exigen cuenta)
+     */
+    private Game manageable(HttpExchange ex, String id, boolean allowToken) {
+        String adminToken = ex.getRequestHeaders().getFirst("X-Admin-Token");
+        if (allowToken && adminToken != null) return service.admin(id, adminToken);
+        Auth.User u = requireUser(ex);
+        Game g = service.get(id);
+        boolean owner = g.ownerId != null && g.ownerId.equals(u.id());
+        if (!owner && !admins.isAdmin(u)) throw new ApiException(403, "No tienes permiso sobre este sorteo.");
+        return g;
     }
 
     // ------------------------------------------------------------------ cabeceras
@@ -200,8 +337,8 @@ final class HttpApp {
         Headers h = ex.getResponseHeaders();
         h.set("Access-Control-Allow-Origin", any ? "*" : origin);
         h.add("Vary", "Origin");
-        h.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        h.set("Access-Control-Allow-Headers", "Content-Type, X-Admin-Token");
+        h.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+        h.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Token");
         h.set("Access-Control-Max-Age", "86400");
     }
 
