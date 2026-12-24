@@ -984,10 +984,10 @@
           }
         },
       },
+        msg,
         mode === 'register' ? h('div', { class: 'field' }, h('label', { for: 'f-name' }, 'Nombre'), nameIn) : null,
         h('div', { class: 'field' }, h('label', { for: 'f-email' }, 'Correo electrónico'), email),
         h('div', { class: 'field' }, h('label', { for: 'f-pass' }, 'Contraseña'), pass),
-        msg,
         submit,
         mode === 'login' ? h('div', { class: 'center-row' }, h('button', {
           type: 'button', class: 'btn-link',
