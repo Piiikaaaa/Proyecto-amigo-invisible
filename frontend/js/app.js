@@ -256,6 +256,7 @@
     if ((m = p.match(/^\/g\/([\w-]+)$/))) return viewGame(m[1], rid);
     if ((m = p.match(/^\/a\/([\w-]+)\/([\w-]+)$/))) return viewAdmin(m[1], m[2], rid);
     if (p === '/entrar') return viewLogin();
+    if (p === '/recuperar') return viewForgot();
     if (p === '/nueva-clave') return viewNewPassword();
     if (p === '/mis-sorteos') return viewMyGames(rid);
     if (p === '/admin') return viewAdminList(rid);
@@ -1015,16 +1016,7 @@
         h('div', { class: 'field' }, h('label', { for: 'f-email' }, 'Correo electrónico'), email),
         h('div', { class: 'field' }, h('label', { for: 'f-pass' }, 'Contraseña'), pass),
         submit,
-        mode === 'login' ? h('div', { class: 'center-row' }, h('button', {
-          type: 'button', class: 'btn-link',
-          onclick: async () => {
-            const em = email.value.trim();
-            if (!/^\S+@\S+\.\S+$/.test(em)) { setMsg('Escribe tu correo arriba y pulsa de nuevo.'); email.focus(); return; }
-            const { error } = await sb.auth.resetPasswordForEmail(em, { redirectTo: location.origin + location.pathname });
-            if (error) setMsg(authMessage(error));
-            else setMsg(`Si ${em} tiene cuenta, recibirá un correo para crear una contraseña nueva.`, 'ok');
-          },
-        }, '¿Has olvidado tu contraseña?')) : null);
+        mode === 'login' ? h('div', { class: 'center-row' }, link('/recuperar', '¿Has olvidado tu contraseña?', 'btn-link')) : null);
 
       const tab = (m, text) => h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(mode === m), class: `tab${mode === m ? ' on' : ''}`,
@@ -1053,6 +1045,50 @@
     }
     render();
     mount(root);
+  }
+
+  /** Página propia para pedir el enlace de cambio de contraseña. */
+  function viewForgot() {
+    if (!sb) return viewError('Las cuentas todavía no están configuradas en esta web.', '🔧');
+    if (user) { navigate('/mis-sorteos'); return; }
+    const msg = h('p', { class: 'form-msg', role: 'alert' });
+    const setMsg = (t, kind = 'error') => { msg.textContent = t; msg.className = `form-msg ${kind}`; };
+    const email = h('input', { type: 'email', id: 'f-email', autocomplete: 'email', inputmode: 'email', required: true, placeholder: 'tu@correo.com' });
+    const submit = h('button', { type: 'submit', class: 'btn btn-primary btn-lg' }, 'Enviarme el enlace');
+    const form = h('form', {
+      class: 'card', novalidate: true,
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const em = email.value.trim();
+        if (!/^\S+@\S+\.\S+$/.test(em)) { setMsg('Escribe un correo válido.'); shake(email); email.focus(); return; }
+        submit.disabled = true;
+        const old = submit.textContent;
+        submit.textContent = 'Enviando…';
+        try {
+          const { error } = await sb.auth.resetPasswordForEmail(em, { redirectTo: location.origin + location.pathname });
+          if (error) throw error;
+          setMsg(`Si ${em} tiene cuenta, recibirá un correo con el enlace para crear una contraseña nueva. Revisa también el spam.`, 'ok');
+          submit.textContent = 'Enviado ✓';
+          setTimeout(() => { submit.disabled = false; submit.textContent = old; }, 30000);   // evita reenvíos seguidos
+          return;
+        } catch (err) {
+          setMsg(authMessage(err));
+          shake(form);
+        }
+        submit.disabled = false;
+        submit.textContent = old;
+      },
+    },
+      msg,
+      h('div', { class: 'field' }, h('label', { for: 'f-email' }, 'Correo electrónico'), email),
+      submit,
+      h('div', { class: 'center-row' }, link('/entrar', '← Volver a iniciar sesión', 'btn-link')));
+    mount(h('div', {},
+      link('/entrar', '← Volver', 'back'),
+      h('h1', { class: 'page-title display' }, 'Recupera tu contraseña'),
+      h('p', { class: 'sub' }, 'Escribe el correo de tu cuenta y te enviaremos un enlace para elegir una contraseña nueva.'),
+      form));
+    email.focus();
   }
 
   function viewNewPassword() {
