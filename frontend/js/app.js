@@ -1272,7 +1272,7 @@
   function storageMessage(err) {
     const m = String((err && (err.message || err.error)) || '');
     if (/bucket not found/i.test(m)) return 'La subida de fotos aún no está activada en esta web (falta ejecutar supabase/schema.sql).';
-    if (/row-level security|not authorized|unauthorized|policy/i.test(m)) return 'No tienes permiso para subir esa foto. Cierra sesión, vuelve a entrar e inténtalo de nuevo.';
+    if (/row-level security|not authorized|unauthorized|policy/i.test(m)) return 'No se pudo guardar la foto: faltan permisos de almacenamiento en Supabase (hay que ejecutar de nuevo supabase/schema.sql).';
     if (/too large|payload|size/i.test(m)) return 'La foto es demasiado grande.';
     return authMessage(err);
   }

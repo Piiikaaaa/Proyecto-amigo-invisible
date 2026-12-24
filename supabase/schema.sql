@@ -69,9 +69,16 @@ values ('avatars', 'avatars', true, 524288, array['image/jpeg', 'image/png', 'im
 on conflict (id) do update
   set public = true, file_size_limit = 524288, allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp'];
 
+drop policy if exists "avatars_ver_propia"    on storage.objects;
 drop policy if exists "avatars_subir_propia"  on storage.objects;
 drop policy if exists "avatars_cambiar_propia" on storage.objects;
 drop policy if exists "avatars_borrar_propia" on storage.objects;
+
+-- Subir encima de una foto anterior (upsert) y borrar exigen también poder «verla» (SELECT).
+-- Solo su propia carpeta: nadie puede listar las fotos de los demás. Ver una foto ya publicada
+-- no necesita política: el bucket es público.
+create policy "avatars_ver_propia" on storage.objects for select to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
 
 create policy "avatars_subir_propia" on storage.objects for insert to authenticated
   with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
