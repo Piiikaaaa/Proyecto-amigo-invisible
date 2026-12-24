@@ -1373,10 +1373,20 @@
             const { data, error } = await sb.auth.updateUser({ password: n1.value });
             if (error) throw error;
             setUser({ user: data.user });
-            try { await sb.auth.signOut({ scope: 'others' }); } catch { /* nada */ }   // cierra la sesión en otros dispositivos
             [old, n1, n2].forEach((i) => { if (i) i.value = ''; });
             set('', 'ok');
-            toast(hasPw ? 'Contraseña cambiada ✓' : 'Contraseña creada ✓', 'ok');
+            if (hasPw) {
+              // Por seguridad, al cambiarla se cierra la sesión en TODOS los dispositivos, también en este.
+              try { await sb.auth.signOut({ scope: 'global' }); } catch { /* si falla, abajo se cierra en local */ }
+              try { await sb.auth.signOut(); } catch { /* nada */ }
+              setUser(null); renderTopbar();
+              navigate('/entrar');
+              toast('Contraseña cambiada ✓ Inicia sesión con la nueva', 'ok');
+              return;
+            }
+            // Cuenta de Google que crea su primera contraseña: sigue dentro, pero se cierran las demás sesiones.
+            try { await sb.auth.signOut({ scope: 'others' }); } catch { /* nada */ }
+            toast('Contraseña creada ✓', 'ok');
           } catch (err) { set(err.message ? authMessage(err) : 'No se pudo cambiar la contraseña.'); shake(box); }
           finally { btn.disabled = false; btn.textContent = label; }
         },
@@ -1384,7 +1394,7 @@
       hasPw ? h('div', { class: 'field' }, h('label', { for: 'f-pass-old' }, 'Contraseña actual'), old) : null,
       h('div', { class: 'field' }, h('label', { for: 'f-pass-new' }, 'Contraseña nueva'), n1),
       h('div', { class: 'field' }, h('label', { for: 'f-pass-new2' }, 'Repite la contraseña nueva'), n2,
-        h('p', { class: 'hint' }, 'Al cambiarla se cierra tu sesión en los demás dispositivos.')),
+        h('p', { class: 'hint' }, hasPw ? 'Al cambiarla se cerrará tu sesión en todos los dispositivos y tendrás que entrar con la nueva.' : 'Se cerrará tu sesión en los demás dispositivos.')),
       btn)].filter(Boolean));
     return box;
   }
