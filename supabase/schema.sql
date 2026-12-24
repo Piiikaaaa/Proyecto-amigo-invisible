@@ -57,3 +57,28 @@ revoke all on public.participants from anon, authenticated;
 grant usage on schema public to service_role;
 grant all on public.games        to service_role;
 grant all on public.participants to service_role;
+
+-- ============================================================
+-- FOTOS DE PERFIL (Storage)
+-- Bucket público «avatars»: cualquiera puede VER una foto (hace falta para mostrarla),
+-- pero cada persona solo puede subir, cambiar o borrar la SUYA (carpeta con su id).
+-- Límite 512 KB y solo JPG/PNG/WebP. La web ya las reduce a ~30 KB antes de subirlas.
+-- ============================================================
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('avatars', 'avatars', true, 524288, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update
+  set public = true, file_size_limit = 524288, allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp'];
+
+drop policy if exists "avatars_subir_propia"  on storage.objects;
+drop policy if exists "avatars_cambiar_propia" on storage.objects;
+drop policy if exists "avatars_borrar_propia" on storage.objects;
+
+create policy "avatars_subir_propia" on storage.objects for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+
+create policy "avatars_cambiar_propia" on storage.objects for update to authenticated
+  using      (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+
+create policy "avatars_borrar_propia" on storage.objects for delete to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);

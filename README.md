@@ -30,6 +30,24 @@ Los datos del sorteo (y el reparto) solo los toca el backend, con la clave secre
 5. **Correos:** el servidor de correo por defecto de Supabase es solo para pruebas (muy limitado y, normalmente, solo envía a miembros de tu proyecto). Para que los usuarios reales reciban el correo de confirmación configura un SMTP propio en *Authentication → SMTP Settings* (Brevo, Resend, etc.). Google no necesita correos.
 6. **Render:** añade las variables nuevas (tabla de abajo) y **redespliega** backend y frontend.
 
+## Temas por época del año
+
+La web cambia de aspecto según la fecha (colores, guirnalda de arriba, partículas, emojis y tipografía):
+
+| Tema | Cuándo es el predeterminado |
+|---|---|
+| 🎄 Navidad | 1 dic – 6 ene (y de 7 ene a 19 mar, que es invierno) |
+| 🌸 Primavera | 20 mar – 20 jun |
+| ☀️ Verano | 21 jun – 22 sep |
+| 🍂 Otoño | 23 sep – 14 oct y 3 nov – 30 nov |
+| 🎃 Halloween | 15 oct – 2 nov |
+
+Cualquiera puede elegir otro con el botón 🎨 de la barra superior (o volver a «Automático»). La elección se recuerda en ese navegador. Todo está en `frontend/js/theme.js` (fechas, textos, emojis) y en los bloques `[data-theme=…]` de `frontend/css/styles.css` (colores).
+
+## Perfil y foto
+
+Desde el menú de la cuenta → **Mi perfil** se puede cambiar el nombre y subir o quitar la foto. La foto se recorta en cuadrado y se reduce a 256 px en el navegador, y se guarda en Supabase Storage (bucket público `avatars`, una carpeta por usuario, máx. 512 KB). **Hay que ejecutar de nuevo `supabase/schema.sql`** (SQL Editor) para crear el bucket y sus políticas: cada persona solo puede subir, cambiar o borrar su propia foto. Con Google se usa la foto de Google hasta que se suba otra.
+
 ## Los dos modos
 
 | Modo | Qué pide el organizador | Qué ve cada participante |

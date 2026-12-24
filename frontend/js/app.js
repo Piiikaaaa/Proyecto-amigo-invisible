@@ -37,7 +37,7 @@
   }
 
   /** Cuadro de confirmación navideño (sustituye a window.confirm). Devuelve una promesa true/false. */
-  function confirmBox({ icon = '🎄', title, text, ok = 'Aceptar', cancel = 'Cancelar', danger = false }) {
+  function confirmBox({ icon = TH.cfg().emoji, title, text, ok = 'Aceptar', cancel = 'Cancelar', danger = false }) {
     return new Promise((resolve) => {
       const prev = document.activeElement;
       let done = false;
@@ -118,64 +118,107 @@
 
   function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
 
-  /* ================= ambiente: nieve, luces, confeti ================= */
+  /* ================= ambiente: partículas, guirnaldas y confeti (según el tema) ================= */
 
-  function startSnow() {
-    if (reduceMotion) return;
+  const TH = window.AmigoTheme;
+
+  function startParticles() {
     const canvas = $('#snow');
     const ctx = canvas.getContext('2d');
-    let w = 0, ht = 0, flakes = [], running = true, last = 0;
+    let w = 0, ht = 0, parts = [], running = !reduceMotion, last = 0, raf = 0;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const make = (top) => ({
-      x: Math.random() * w, y: top ? -10 : Math.random() * ht,
-      r: 1 + Math.random() * 3, s: 0.4 + Math.random() * 1.1,
-      d: Math.random() * Math.PI * 2, a: 0.4 + Math.random() * 0.55,
-    });
+    const rnd = (a, b) => a + Math.random() * (b - a);
+
+    function make(layer, anywhere) {
+      const down = layer.dir === 'down';
+      const col = Array.isArray(layer.color) ? layer.color[(Math.random() * layer.color.length) | 0] : layer.color;
+      return {
+        layer, col,
+        ch: layer.chars ? layer.chars[(Math.random() * layer.chars.length) | 0] : '',
+        x: Math.random() * w,
+        y: anywhere ? Math.random() * ht : (down ? -30 : ht + 30),
+        r: rnd(layer.size[0], layer.size[1]),
+        s: rnd(layer.speed[0], layer.speed[1]),
+        d: Math.random() * Math.PI * 2,
+        a: rnd(layer.alpha[0], layer.alpha[1]),
+        rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 0.03,
+      };
+    }
+    function build() {
+      parts = [];
+      if (reduceMotion) { ctx.clearRect(0, 0, canvas.width, canvas.height); return; }
+      const base = Math.min(130, (w * ht) / 9500);
+      for (const layer of TH.cfg().particles) {
+        const n = Math.round(base * layer.n);
+        for (let i = 0; i < n; i++) parts.push(make(layer, true));
+      }
+    }
     function resize() {
       w = window.innerWidth; ht = window.innerHeight;
       canvas.width = w * dpr; canvas.height = ht * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const n = Math.round(Math.min(130, (w * ht) / 9500));
-      while (flakes.length < n) flakes.push(make(false));
-      flakes.length = n;
+      build();
     }
     function frame(t) {
       if (!running) return;
       const dt = Math.min(48, t - last || 16) / 16;
       last = t;
       ctx.clearRect(0, 0, w, ht);
-      ctx.fillStyle = '#fff';
-      for (const f of flakes) {
+      for (const f of parts) {
+        const L = f.layer, sign = L.dir === 'down' ? 1 : -1;
         f.d += 0.012 * dt;
-        f.y += f.s * dt * (0.6 + f.r / 4);
-        f.x += Math.sin(f.d) * 0.5 * dt;
-        if (f.y > ht + 10) Object.assign(f, make(true));
-        if (f.x > w + 10) f.x = -10;
-        if (f.x < -10) f.x = w + 10;
+        f.y += sign * f.s * dt * (L.shape === 'emoji' ? 1 : (0.6 + f.r / 4));
+        f.x += Math.sin(f.d) * (L.shape === 'emoji' ? 0.7 : 0.5) * dt;
+        f.rot += f.vr * dt;
+        if ((sign > 0 && f.y > ht + 30) || (sign < 0 && f.y < -30)) Object.assign(f, make(L, false));
+        if (f.x > w + 30) f.x = -30;
+        if (f.x < -30) f.x = w + 30;
         ctx.globalAlpha = f.a;
-        ctx.beginPath();
-        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fill();
+        if (L.shape === 'emoji') {
+          ctx.save();
+          ctx.translate(f.x, f.y);
+          if (L.spin) ctx.rotate(f.rot + Math.sin(f.d) * 0.6);
+          ctx.font = `${f.r}px serif`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(f.ch, 0, 0);
+          ctx.restore();
+        } else if (L.shape === 'bubble') {
+          ctx.strokeStyle = f.col; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = f.col; ctx.globalAlpha = f.a * 0.25;
+          ctx.beginPath(); ctx.arc(f.x - f.r * 0.3, f.y - f.r * 0.3, f.r * 0.25, 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.fillStyle = f.col;
+          ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
+        }
       }
-      requestAnimationFrame(frame);
+      ctx.globalAlpha = 1;
+      raf = requestAnimationFrame(frame);
     }
     window.addEventListener('resize', resize);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) running = false;
-      else if (!running) { running = true; last = 0; requestAnimationFrame(frame); }
+      else if (!running && !reduceMotion) { running = true; last = 0; raf = requestAnimationFrame(frame); }
     });
+    TH.onChange(() => { build(); });
     resize();
-    requestAnimationFrame(frame);
+    if (running) raf = requestAnimationFrame(frame);
   }
 
   function buildLights() {
     const ul = $('#lights');
-    const n = Math.ceil(window.innerWidth / 46) + 1;
+    const g = TH.cfg().garland;
+    const step = g.type === 'hang' ? 54 : 46;
+    const n = Math.ceil(window.innerWidth / step) + 1;
+    ul.dataset.type = g.type;
     ul.replaceChildren();
     for (let k = 0; k < n; k++) {
-      const bulb = h('i');
-      bulb.style.setProperty('--i', k);
-      ul.append(h('li', {}, bulb));
+      let el;
+      if (g.type === 'hang') el = h('div', { class: 'hang-item' }, h('span', {}, g.items[k % g.items.length]));
+      else if (g.type === 'bunting') el = h('b', { class: 'flag' });
+      else el = h('i');
+      el.style.setProperty('--i', k);
+      ul.append(h('li', {}, el));
     }
   }
 
@@ -190,7 +233,7 @@
     c.width = W * dpr; c.height = H * dpr;
     const ctx = c.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const colors = ['#d62839', '#f6c453', '#2a9d6f', '#ffffff', '#7cc7ff', '#ff8fa3'];
+    const colors = TH.cfg().confetti;
     const parts = Array.from({ length: 170 }, () => {
       const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.9;
       const v = 8 + Math.random() * 11;
@@ -257,6 +300,7 @@
     if ((m = p.match(/^\/a\/([\w-]+)\/([\w-]+)$/))) return viewAdmin(m[1], m[2], rid);
     if (p === '/entrar') return viewLogin();
     if (p === '/recuperar') return viewForgot();
+    if (p === '/perfil') return viewProfile();
     if (p === '/nueva-clave') return viewNewPassword();
     if (p === '/mis-sorteos') return viewMyGames(rid);
     if (p === '/admin') return viewAdminList(rid);
@@ -318,25 +362,26 @@
 
   function viewHome() {
     const rid = routeId;
+    const T = TH.cfg();
     const mine = storage.get('ai:mine') || [];
     const mineSection = mine.length ? h('section', { class: 'mine' },
       h('h3', {}, 'Tus sorteos'),
       mine.map((g) => {
-        const a = link(`/a/${g.id}/${g.token}`, [h('span', {}, `🎄 ${g.title}`), h('span', {}, 'Abrir panel →')]);
+        const a = link(`/a/${g.id}/${g.token}`, [h('span', {}, `${T.emoji} ${g.title}`), h('span', {}, 'Abrir panel →')]);
         a.dataset.gid = g.id;
         return a;
       })) : null;
     mount(h('div', {},
       h('header', { class: 'hero' },
-        h('div', { class: 'hero-emoji', 'aria-hidden': 'true' }, '🎄'),
+        h('div', { class: 'hero-emoji', 'aria-hidden': 'true' }, T.hero),
         h('h1', { class: 'display' }, 'Amigo Invisible'),
-        h('p', { class: 'lead' }, 'Organiza el sorteo navideño en un minuto. Tus participantes solo necesitan un enlace.')),
+        h('p', { class: 'lead' }, T.lead)),
       sb && !user ? h('p', { class: 'login-note' }, 'Para organizar un sorteo necesitas una cuenta gratuita. Los participantes no.') : null,
       h('section', { class: 'modes' },
-        modeCard('🎅', 'Sorteo clásico',
+        modeCard(T.modes[0], 'Sorteo clásico',
           'Añade los nombres y comparte un enlace. Cada persona descubre a quién regala, sin repeticiones y sin tocarse a sí misma.',
           '/crear/simple', 'Crear sorteo clásico', 'btn-primary'),
-        modeCard('🎁', 'Con tema de regalo',
+        modeCard(T.modes[1], 'Con tema de regalo',
           'Igual que el clásico, pero además eliges un tema (y un presupuesto) para que los regalos tengan hilo conductor.',
           '/crear/tema', 'Crear sorteo con tema', 'btn-gold')),
       h('ol', { class: 'steps' },
@@ -344,7 +389,7 @@
         h('li', {}, 'Comparte el enlace por WhatsApp o donde quieras.'),
         h('li', {}, 'Cada uno elige su nombre y abre su regalo. ¡Shhh!')),
       mineSection,
-      h('p', { class: 'foot' }, 'Cada participante descubre a quién le regala abriendo su propio regalo. 🎅'),
+      h('p', { class: 'foot' }, `Cada participante descubre a quién le regala abriendo su propio regalo. ${T.foot}`),
       h('p', { class: 'foot legal-links' },
         h('a', { href: 'privacidad.html' }, 'Privacidad'), ' · ', h('a', { href: 'condiciones.html' }, 'Condiciones'))));
     if (mineSection) pruneMine(rid, mineSection).catch(() => {});
@@ -418,7 +463,7 @@
 
     const title = h('input', {
       type: 'text', id: 'f-title', maxlength: 60, autocomplete: 'off',
-      placeholder: themed ? 'Navidad 2026 · Oficina' : 'Navidad en familia',
+      placeholder: TH.sample(themed),
     });
     const namesField = chipInput({
       label: 'Nombre del participante', placeholder: 'Escribe un nombre y pulsa Enter…',
@@ -469,7 +514,7 @@
       return Number(t);
     };
 
-    const label = '🎄 Crear sorteo y generar enlace';
+    const label = `${TH.cfg().emoji} Crear sorteo y generar enlace`;
     const submitBtn = h('button', { type: 'submit', class: 'btn btn-primary btn-lg' }, label);
 
     const form = h('form', {
@@ -556,18 +601,18 @@
   const GIFT_SVG = `
 <svg viewBox="0 0 200 200" role="img" aria-label="Regalo">
   <ellipse cx="100" cy="190" rx="72" ry="8" fill="rgba(0,0,0,.28)"/>
-  <circle class="glow" cx="100" cy="110" r="70" fill="#f6c453" opacity=".35"/>
+  <circle class="glow g-gold" cx="100" cy="110" r="70" opacity=".35"/>
   <g>
-    <rect x="24" y="88" width="152" height="98" rx="10" fill="#d62839"/>
+    <rect class="g-red" x="24" y="88" width="152" height="98" rx="10"/>
     <rect x="24" y="88" width="152" height="12" fill="rgba(0,0,0,.14)"/>
-    <rect x="88" y="88" width="24" height="98" fill="#f6c453"/>
+    <rect class="g-gold" x="88" y="88" width="24" height="98"/>
   </g>
   <g class="gift-lid">
-    <rect x="14" y="62" width="172" height="36" rx="9" fill="#b81f30"/>
-    <rect x="88" y="62" width="24" height="36" fill="#f6c453"/>
-    <path d="M100 62 C68 14 30 38 58 62 C74 72 92 68 100 62 Z" fill="#f6c453" stroke="#d9a22b" stroke-width="3"/>
-    <path d="M100 62 C132 14 170 38 142 62 C126 72 108 68 100 62 Z" fill="#f6c453" stroke="#d9a22b" stroke-width="3"/>
-    <circle cx="100" cy="62" r="11" fill="#e6b13a" stroke="#d9a22b" stroke-width="3"/>
+    <rect class="g-red-d" x="14" y="62" width="172" height="36" rx="9"/>
+    <rect class="g-gold" x="88" y="62" width="24" height="36"/>
+    <path class="g-bow" d="M100 62 C68 14 30 38 58 62 C74 72 92 68 100 62 Z"/>
+    <path class="g-bow" d="M100 62 C132 14 170 38 142 62 C126 72 108 68 100 62 Z"/>
+    <circle class="g-gold-d" cx="100" cy="62" r="11" stroke="var(--gold-d)" stroke-width="3"/>
   </g>
 </svg>`;
 
@@ -609,7 +654,7 @@
         link('/', '← Inicio', 'back'),
         h('h1', { class: 'page-title display' }, game.title),
         h('div', { class: 'badges' },
-          h('span', { class: 'badge' }, game.mode === 'THEMED' ? '🎁 Con tema de regalo' : '🎅 Sorteo clásico'),
+          h('span', { class: 'badge' }, game.mode === 'THEMED' ? `${TH.cfg().modes[1]} Con tema de regalo` : `${TH.cfg().modes[0]} Sorteo clásico`),
           game.budget ? h('span', { class: 'badge gold' }, `💶 Presupuesto: ${game.budget}`) : null),
         me ? h('div', { class: 'banner ok' },
           h('span', {}, `Hola, ${me.name} 👋 Ya abriste tu regalo en este dispositivo.`),
@@ -776,7 +821,7 @@
           }, 'Permitir ver de nuevo') : null))));
     }
 
-    const shareText = `🎄 Amigo invisible «${data.title}»: entra, elige tu nombre y descubre a quién le regalas 🎁 ${joinUrl}`;
+    const shareText = `${TH.cfg().emoji} Amigo invisible «${data.title}»: entra, elige tu nombre y descubre a quién le regalas 🎁 ${joinUrl}`;
     const joinInput = h('input', { type: 'text', readonly: true, value: joinUrl, 'aria-label': 'Enlace para participantes' });
     joinInput.addEventListener('focus', () => joinInput.select());
     const adminInput = h('input', { type: 'text', readonly: true, value: adminUrl, 'aria-label': 'Enlace de organizador' });
@@ -799,7 +844,7 @@
             h('a', { class: 'btn btn-gold btn-sm', target: '_blank', rel: 'noopener', href: `https://wa.me/?text=${encodeURIComponent(shareText)}` }, '💬 WhatsApp'),
             navigator.share ? h('button', {
               class: 'btn btn-ghost btn-sm',
-              onclick: () => navigator.share({ title: data.title, text: '🎄 Amigo invisible', url: joinUrl }).catch(() => {}),
+              onclick: () => navigator.share({ title: data.title, text: `${TH.cfg().emoji} Amigo invisible`, url: joinUrl }).catch(() => {}),
             }, '📤 Compartir…') : null,
             link(`/g/${id}`, '👀 Abrir como participante', 'btn btn-ghost btn-sm'),
             user ? link(`/editar/${id}`, '✏️ Editar sorteo', 'btn btn-ghost btn-sm') : null),
@@ -884,7 +929,8 @@
     if (session && session.user) {
       const md = session.user.user_metadata || {};
       const name = String(md.full_name || md.name || '').trim().slice(0, 60);
-      user = { id: session.user.id, email: session.user.email, name };
+      const av = String(md.avatar_url || md.picture || '');
+      user = { id: session.user.id, email: session.user.email, name, avatar: /^(https:\/\/|http:\/\/localhost[:/])/.test(av) ? av : '', custom: !!md.avatar_url };
     } else user = null;
     if (!user) isAdmin = false;
   }
@@ -903,23 +949,86 @@
     return true;
   }
 
+  /* ---------- barra superior: tema + menú de usuario ---------- */
+
+  let openMenu = null;   // 'theme' | 'user' | null
+
+  /** Foto de la persona o, si no hay, una bolita con su inicial. */
+  function avatarEl(u, size = 34) {
+    const label = (u.name || u.email || '?').trim();
+    const initial = (Array.from(label)[0] || '?').toUpperCase();
+    let hash = 0;
+    for (const ch of String(u.id || label)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    const el = h('span', { class: `ava c${(hash % 4) + 1}`, 'aria-hidden': 'true' }, initial);
+    el.style.setProperty('--s', size + 'px');
+    if (u.avatar) {
+      const img = h('img', { src: u.avatar, alt: '', referrerpolicy: 'no-referrer', decoding: 'async' });
+      img.addEventListener('error', () => img.remove());
+      el.append(img);
+    }
+    return el;
+  }
+
+  function setMenu(m) { openMenu = openMenu === m ? null : m; renderTopbar(); }
+  function closeMenu() { if (openMenu) { openMenu = null; renderTopbar(); } }
+
+  function themeMenu() {
+    const pref = TH.pref();
+    const item = (id, swatch, title, small) => h('button', {
+      type: 'button', role: 'menuitemradio', 'aria-checked': String(pref === id), class: 'pop-item',
+      onclick: () => { openMenu = null; TH.set(id); toast(id === 'auto' ? `Tema automático: ${TH.cfg().name} ${TH.cfg().emoji}` : `Tema ${TH.THEMES[id].name} ${TH.THEMES[id].emoji}`, 'ok'); },
+    }, h('span', { class: `swatch sw-${swatch}` }),
+    h('span', { class: 'grow-txt' }, title, h('small', {}, small)),
+    pref === id ? h('span', { class: 'check' }, '✓') : null);
+    return h('div', { class: 'pop', role: 'menu', 'aria-label': 'Elegir tema' },
+      h('p', { class: 'pop-title' }, 'Tema de la web'),
+      item('auto', 'auto', 'Automático', `Según la fecha: ahora ${TH.THEMES[TH.autoId()].name} ${TH.THEMES[TH.autoId()].emoji}`),
+      TH.ORDER.map((id) => item(id, id, `${TH.THEMES[id].emoji} ${TH.THEMES[id].name}`, TH.THEMES[id].hint)));
+  }
+
+  function userMenu() {
+    const go = (path) => () => { openMenu = null; navigate(path); renderTopbar(); };
+    const row = (ico, text, onclick, cls = '') => h('button', { type: 'button', role: 'menuitem', class: `pop-item ${cls}`, onclick },
+      h('span', { class: 'ico', 'aria-hidden': 'true' }, ico), h('span', { class: 'grow-txt' }, text));
+    return h('div', { class: 'pop', role: 'menu', 'aria-label': 'Mi cuenta' },
+      h('div', { class: 'pop-head' }, avatarEl(user, 46),
+        h('div', { class: 'who' }, h('b', {}, user.name || 'Mi cuenta'), h('small', {}, user.email))),
+      row('👤', 'Mi perfil', go('/perfil')),
+      row('🎁', 'Mis sorteos', go('/mis-sorteos')),
+      isAdmin ? row('🛡️', 'Administración', go('/admin')) : null,
+      row('🚪', 'Cerrar sesión', async () => {
+        openMenu = null;
+        await sb.auth.signOut();
+        navigate('/');
+        toast('Has cerrado sesión', 'ok');
+      }, 'danger'));
+  }
+
   function renderTopbar() {
     const bar = $('#topbar');
     if (!bar) return;
-    if (!sb || recovering) { bar.replaceChildren(); return; }
-    if (!user) {
-      bar.replaceChildren(link('/entrar', '👤 Iniciar sesión', 'btn btn-light btn-sm'));
-      return;
+    if (recovering) { bar.replaceChildren(); return; }
+    const themeBtn = h('button', {
+      type: 'button', class: 'tb-btn icon', title: 'Cambiar el tema', 'aria-label': 'Cambiar el tema',
+      'aria-haspopup': 'menu', 'aria-expanded': String(openMenu === 'theme'), onclick: () => setMenu('theme'),
+    }, '🎨');
+    const kids = [themeBtn];
+    if (sb && !user) {
+      kids.push(link('/entrar', '👤 Iniciar sesión', 'tb-btn text'));
+    } else if (sb && user) {
+      kids.push(h('button', {
+        type: 'button', class: 'tb-btn tb-user', 'aria-haspopup': 'menu', 'aria-expanded': String(openMenu === 'user'),
+        title: user.email, onclick: () => setMenu('user'),
+      }, avatarEl(user, 34), h('span', { class: 'tb-name who-am-i' }, user.name || user.email), h('span', { class: 'tb-caret', 'aria-hidden': 'true' }, '▼')));
     }
-    bar.replaceChildren(...[
-      h('span', { class: 'who-am-i', title: user.email }, '🎅 ', user.name || user.email),
-      link('/mis-sorteos', 'Mis sorteos', 'btn btn-light btn-sm'),
-      isAdmin ? link('/admin', '🛡️ Administración', 'btn btn-gold btn-sm') : null,
-      h('button', {
-        class: 'btn btn-light btn-sm',
-        onclick: async () => { await sb.auth.signOut(); navigate('/'); toast('Has cerrado sesión', 'ok'); },
-      }, 'Salir')].filter(Boolean));
+    if (openMenu === 'theme') kids.push(themeMenu());
+    else if (openMenu === 'user' && user) kids.push(userMenu());
+    bar.replaceChildren(...kids);
   }
+
+  document.addEventListener('pointerdown', (e) => { if (openMenu && !e.target.closest('#topbar')) closeMenu(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openMenu) closeMenu(); });
+  window.addEventListener('hashchange', closeMenu);
 
   async function initAuth() {
     if (!sb) return;
@@ -996,7 +1105,7 @@
       });
       const submit = h('button', { type: 'submit', class: 'btn btn-primary btn-lg' }, mode === 'login' ? 'Entrar' : 'Crear cuenta');
 
-      const finish = () => { navigate(takeNext() || '/mis-sorteos'); toast('¡Hola! Has iniciado sesión 🎄', 'ok'); };
+      const finish = () => { navigate(takeNext() || '/mis-sorteos'); toast(`¡Hola! Has iniciado sesión ${TH.cfg().emoji}`, 'ok'); };
 
       const form = h('form', {
         novalidate: true,
@@ -1120,6 +1229,151 @@
     email.focus();
   }
 
+  /* ---------- perfil: nombre y foto ---------- */
+
+  const AVATAR_BUCKET = 'avatars';
+
+  /** Recorta la imagen en cuadrado, la reduce a 256 px y la convierte en JPEG (unos 20-40 KB). */
+  async function squareJpeg(file, size = 256) {
+    if (!/^image\/(jpeg|png|webp|gif|heic|heif)$/i.test(file.type) && !/\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name)) {
+      throw new Error('Elige una imagen (JPG, PNG o WebP).');
+    }
+    if (file.size > 15 * 1024 * 1024) throw new Error('La imagen es demasiado grande (máximo 15 MB).');
+    let bmp;
+    try {
+      bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      bmp = await new Promise((ok, ko) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); ok(img); };
+        img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('No se pudo leer esa imagen. Prueba con otra.')); };
+        img.src = url;
+      });
+    }
+    const w = bmp.width || bmp.naturalWidth, ht = bmp.height || bmp.naturalHeight;
+    const side = Math.min(w, ht);
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = size;
+    const c = cv.getContext('2d');
+    c.fillStyle = '#fff'; c.fillRect(0, 0, size, size);
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(bmp, (w - side) / 2, (ht - side) / 2, side, side, 0, 0, size, size);
+    if (bmp.close) bmp.close();
+    const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.86));
+    if (!blob) throw new Error('No se pudo preparar la imagen.');
+    return blob;
+  }
+
+  function storageMessage(err) {
+    const m = String((err && (err.message || err.error)) || '');
+    if (/bucket not found/i.test(m)) return 'La subida de fotos aún no está activada en esta web (falta ejecutar supabase/schema.sql).';
+    if (/row-level security|not authorized|unauthorized|policy/i.test(m)) return 'No tienes permiso para subir esa foto. Cierra sesión, vuelve a entrar e inténtalo de nuevo.';
+    if (/too large|payload|size/i.test(m)) return 'La foto es demasiado grande.';
+    return authMessage(err);
+  }
+
+  function viewProfile() {
+    if (!sb) return viewError('Las cuentas todavía no están configuradas en esta web.', '🔧');
+    if (needLogin('/perfil')) return;
+    let pending = null;         // Blob de la foto nueva, aún sin subir
+    let previewUrl = '';
+    let removeIt = false;
+
+    const msg = h('p', { class: 'form-msg', role: 'alert' });
+    const setMsg = (t, kind = 'error') => { msg.textContent = t; msg.className = `form-msg ${kind}`; };
+    const nameIn = h('input', { type: 'text', id: 'f-name', maxlength: 60, autocomplete: 'name', value: user.name || '', placeholder: 'Tu nombre' });
+    const emailIn = h('input', { type: 'email', id: 'f-email', value: user.email || '', readonly: true, 'aria-readonly': 'true' });
+    const avaBox = h('div', {});
+    const fileIn = h('input', { type: 'file', id: 'f-photo', accept: 'image/*', 'aria-label': 'Elegir foto de perfil' });
+    const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary btn-lg' }, 'Guardar cambios');
+    const removeBtn = h('button', {
+      type: 'button', class: 'btn btn-ghost btn-sm',
+      onclick: () => { pending = null; removeIt = true; if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ''; } fileIn.value = ''; drawAvatar(); setMsg('Foto quitada. Pulsa «Guardar cambios» para confirmar.', 'ok'); },
+    }, 'Quitar foto');
+
+    function drawAvatar() {
+      const shown = { ...user, name: nameIn.value || user.name };
+      shown.avatar = removeIt ? '' : (previewUrl || user.avatar);
+      avaBox.replaceChildren(avatarEl(shown, 112));
+      removeBtn.hidden = !shown.avatar;
+    }
+
+    fileIn.addEventListener('change', async () => {
+      const f = fileIn.files && fileIn.files[0];
+      if (!f) return;
+      try {
+        const blob = await squareJpeg(f);
+        pending = blob; removeIt = false;
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = URL.createObjectURL(blob);
+        drawAvatar();
+        setMsg('Foto lista. Pulsa «Guardar cambios» para usarla.', 'ok');
+      } catch (e) {
+        fileIn.value = '';
+        setMsg(e.message || 'No se pudo usar esa imagen.');
+      }
+    });
+    nameIn.addEventListener('input', drawAvatar);
+
+    const form = h('form', {
+      class: 'card', novalidate: true,
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const nm = nameIn.value.trim().replace(/\s+/g, ' ');
+        if (nm.length < 2) { setMsg('Escribe tu nombre (mínimo 2 letras).'); shake(nameIn); nameIn.focus(); return; }
+        saveBtn.disabled = true;
+        const old = saveBtn.textContent;
+        saveBtn.textContent = 'Guardando…';
+        try {
+          const data = { full_name: nm };
+          const path = `${user.id}/avatar.jpg`;
+          if (pending) {
+            const up = await sb.storage.from(AVATAR_BUCKET).upload(path, pending, { upsert: true, contentType: 'image/jpeg', cacheControl: '3600' });
+            if (up.error) throw up.error;
+            data.avatar_url = sb.storage.from(AVATAR_BUCKET).getPublicUrl(path).data.publicUrl + '?v=' + Date.now();
+          } else if (removeIt) {
+            await sb.storage.from(AVATAR_BUCKET).remove([path]).catch(() => {});
+            data.avatar_url = null;
+            data.picture = null;
+          }
+          const { data: upd, error } = await sb.auth.updateUser({ data });
+          if (error) throw error;
+          setUser({ user: upd.user });
+          pending = null; removeIt = false;
+          if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ''; }
+          renderTopbar();
+          drawAvatar();
+          setMsg('', 'ok');
+          toast('Perfil guardado ✓', 'ok');
+        } catch (err) {
+          setMsg(storageMessage(err));
+          shake(form);
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = old;
+        }
+      },
+    },
+      msg,
+      h('div', { class: 'profile-ava' }, avaBox,
+        h('div', { class: 'profile-actions' },
+          h('label', { class: 'btn btn-gold btn-sm file-btn', for: 'f-photo' }, '📷 Cambiar foto', fileIn),
+          removeBtn),
+        h('p', { class: 'hint' }, 'JPG, PNG o WebP. Se recorta en cuadrado y se reduce sola.')),
+      h('div', { class: 'field' }, h('label', { for: 'f-name' }, 'Nombre'), nameIn),
+      h('div', { class: 'field' }, h('label', { for: 'f-email' }, 'Correo electrónico'), emailIn,
+        h('p', { class: 'hint' }, 'El correo no se puede cambiar desde aquí.')),
+      saveBtn);
+
+    drawAvatar();
+    mount(h('div', {},
+      link('/mis-sorteos', '← Volver', 'back'),
+      h('h1', { class: 'page-title display' }, 'Mi perfil'),
+      h('p', { class: 'sub' }, 'Así te verán en la web.'),
+      form));
+  }
+
   function viewNewPassword() {
     if (!sb) return viewError('Las cuentas no están configuradas.', '🔧');
     if (!user) return viewError('El enlace ha caducado. Vuelve a pedir el cambio de contraseña.', '⌛');
@@ -1157,7 +1411,7 @@
   /* ================= listados: Mis sorteos y administración ================= */
 
   const fmtDate = (ms) => new Date(ms).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
-  const modeLabel = (m) => (m === 'THEMED' ? '🎁 Con tema' : '🎅 Clásico');
+  const modeLabel = (m) => (m === 'THEMED' ? `${TH.cfg().modes[1]} Con tema` : `${TH.cfg().modes[0]} Clásico`);
 
   function parseMoney(raw) {
     const t = String(raw).replace(/[\s€]/g, '').replace(',', '.');
@@ -1416,7 +1670,12 @@
   let resizeTimer;
   window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(buildLights, 200); });
   buildLights();
-  startSnow();
+  startParticles();
+  TH.onChange(() => {
+    buildLights();
+    renderTopbar();
+    if (currentPath() === '/') viewHome();   // textos y emojis de la portada
+  });
   mount(loader());
   initAuth().catch(() => {}).finally(route);
 })();

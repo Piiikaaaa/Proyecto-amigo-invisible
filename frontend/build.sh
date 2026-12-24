@@ -35,7 +35,7 @@ cp -r index.html privacidad.html condiciones.html favicon.svg css js dist/
 printf 'window.AMIGO_API_URL = "%s";\nwindow.AMIGO_SUPABASE_URL = "%s";\nwindow.AMIGO_SUPABASE_KEY = "%s";\n' "$API_URL" "$SUPABASE_URL" "$SUPABASE_PUBLISHABLE_KEY" > dist/config.js
 
 # Content-Security-Policy: solo permite hablar con el propio sitio y con el backend.
-CSP="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' $API_URL $SUPABASE_URL; base-uri 'none'; form-action 'none'"
+CSP="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: $SUPABASE_URL https://lh3.googleusercontent.com; connect-src 'self' $API_URL $SUPABASE_URL; base-uri 'none'; form-action 'none'"
 sed "s|<!--CSP-->|<meta http-equiv=\"Content-Security-Policy\" content=\"$CSP\">|" index.html > dist/index.html
 
 echo "dist/ listo (API: $API_URL)"
