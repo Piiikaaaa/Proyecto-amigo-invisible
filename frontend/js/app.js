@@ -930,7 +930,9 @@
       const md = session.user.user_metadata || {};
       const name = String(md.full_name || md.name || '').trim().slice(0, 60);
       const av = String(md.avatar_url || md.picture || '');
-      user = { id: session.user.id, email: session.user.email, name, avatar: /^(https:\/\/|http:\/\/localhost[:/])/.test(av) ? av : '', custom: !!md.avatar_url };
+      user = { id: session.user.id, email: session.user.email, name, avatar: /^(https:\/\/|http:\/\/localhost[:/])/.test(av) ? av : '', custom: !!md.avatar_url,
+        hasPassword: ((session.user.app_metadata || {}).providers || [(session.user.app_metadata || {}).provider]).includes('email'),
+        newEmail: session.user.new_email || '' };
     } else user = null;
     if (!user) isAdmin = false;
   }
@@ -1081,6 +1083,8 @@
     if (/rate limit|too many|over_email/i.test(m) || (err && err.status === 429)) return 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.';
     if (/password.*(short|least|characters)|weak/i.test(m)) return 'La contraseña es demasiado débil. Usa al menos 8 caracteres.';
     if (/invalid.*email|unable to validate email/i.test(m)) return 'Ese correo no parece válido.';
+    if (/already.*registered|email_exists|already been registered|already exists/i.test(m)) return 'Ese correo ya está en uso en otra cuenta.';
+    if (/different from the old password|same_password/i.test(m)) return 'La contraseña nueva debe ser distinta de la actual.';
     if (/failed to fetch|network/i.test(m)) return 'No hay conexión. Revisa tu internet e inténtalo de nuevo.';
     return m || 'No se pudo completar. Inténtalo de nuevo.';
   }
@@ -1273,6 +1277,118 @@
     return authMessage(err);
   }
 
+  /** Comprueba la contraseña actual (y deja la sesión «recién iniciada», que Supabase puede exigir). */
+  async function confirmCurrentPassword(pw) {
+    if (!pw) throw new Error('Escribe tu contraseña actual.');
+    const { error } = await sb.auth.signInWithPassword({ email: user.email, password: pw });
+    if (error) throw new Error(/invalid login/i.test(error.message || '') ? 'La contraseña actual no es correcta.' : authMessage(error));
+  }
+
+  function formMsg() {
+    const msg = h('p', { class: 'form-msg', role: 'alert' });
+    return { msg, set: (t, kind = 'error') => { msg.textContent = t; msg.className = `form-msg ${kind}`; } };
+  }
+
+  /** Cambiar de correo. No se puede para la cuenta de administrador ni para cuentas que entran con Google. */
+  function emailCard() {
+    const box = h('section', { class: 'card' });
+    const { msg, set } = formMsg();
+    const cur = h('input', { type: 'email', id: 'f-email', value: user.email || '', readonly: true, 'aria-readonly': 'true' });
+
+    let ready = false;   // hasta saber si es administrador no se ofrece el cambio
+    function draw() {
+      const kids = [h('h2', {}, 'Correo electrónico'), msg,
+        h('div', { class: 'field' }, h('label', { for: 'f-email' }, 'Correo actual'), cur)];
+      if (user.newEmail) {
+        kids.push(h('p', { class: 'form-msg ok' }, `Cambio pendiente: te hemos enviado un enlace de confirmación a ${user.newEmail}. Hasta que lo confirmes, tu correo sigue siendo ${user.email}. Puede que también te llegue uno al correo actual: confirma los dos y abre los enlaces en este mismo navegador.`));
+      }
+      if (!ready) {
+        kids.push(h('p', { class: 'hint' }, 'Un momento…'));
+      } else if (isAdmin) {
+        kids.push(h('p', { class: 'hint' }, '🛡️ El correo de la cuenta de administrador no se puede cambiar.'));
+      } else if (!user.hasPassword) {
+        kids.push(h('p', { class: 'hint' }, 'Tu cuenta entra con Google, así que el correo es el de tu cuenta de Google y no se cambia aquí.'));
+      } else {
+        const nw = h('input', { type: 'email', id: 'f-email-new', autocomplete: 'email', inputmode: 'email', placeholder: 'nuevo@correo.com' });
+        const pw = h('input', { type: 'password', id: 'f-email-pass', autocomplete: 'current-password', placeholder: 'Tu contraseña actual' });
+        const btn = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Cambiar correo');
+        kids.push(h('form', {
+          novalidate: true,
+          onsubmit: async (e) => {
+            e.preventDefault();
+            const em = nw.value.trim();
+            if (!/^\S+@\S+\.\S+$/.test(em)) { set('Escribe un correo válido.'); shake(nw); nw.focus(); return; }
+            if (em.toLowerCase() === (user.email || '').toLowerCase()) { set('Ese ya es tu correo actual.'); shake(nw); return; }
+            btn.disabled = true;
+            const old = btn.textContent; btn.textContent = 'Enviando…';
+            try {
+              await confirmCurrentPassword(pw.value);
+              const { data, error } = await sb.auth.updateUser({ email: em }, { emailRedirectTo: location.origin + location.pathname });
+              if (error) throw error;
+              setUser({ user: data.user });
+              toast('Revisa tu correo para confirmar el cambio 📧', 'ok');
+              set('', 'ok');
+              draw();
+            } catch (err) { set(err.message ? authMessage(err) : 'No se pudo cambiar el correo.'); shake(box); }
+            finally { btn.disabled = false; btn.textContent = old; }
+          },
+        },
+        h('div', { class: 'field' }, h('label', { for: 'f-email-new' }, 'Correo nuevo'), nw),
+        h('div', { class: 'field' }, h('label', { for: 'f-email-pass' }, 'Contraseña actual'), pw,
+          h('p', { class: 'hint' }, 'Te enviaremos un enlace de confirmación. El correo no cambia hasta que lo abras.')),
+        btn));
+      }
+      box.replaceChildren(...kids);
+    }
+    draw();
+    // ¿es administrador? Lo dice el servidor.
+    meP.then(() => { ready = true; draw(); });
+    return box;
+  }
+
+  /** Cambiar o crear la contraseña. */
+  function passwordCard() {
+    const box = h('section', { class: 'card' });
+    const { msg, set } = formMsg();
+    const hasPw = user.hasPassword;
+    const old = hasPw ? h('input', { type: 'password', id: 'f-pass-old', autocomplete: 'current-password', placeholder: 'Tu contraseña actual' }) : null;
+    const n1 = h('input', { type: 'password', id: 'f-pass-new', autocomplete: 'new-password', placeholder: 'Mínimo 8 caracteres' });
+    const n2 = h('input', { type: 'password', id: 'f-pass-new2', autocomplete: 'new-password', placeholder: 'Repítela' });
+    const btn = h('button', { type: 'submit', class: 'btn btn-primary' }, hasPw ? 'Cambiar contraseña' : 'Crear contraseña');
+    box.replaceChildren(...[
+      h('h2', {}, 'Contraseña'),
+      !hasPw ? h('p', { class: 'hint' }, 'Ahora entras con Google. Si creas una contraseña, también podrás entrar con tu correo y ella.') : null,
+      msg,
+      h('form', {
+        novalidate: true,
+        onsubmit: async (e) => {
+          e.preventDefault();
+          if (n1.value.length < 8) { set('La contraseña nueva debe tener al menos 8 caracteres.'); shake(n1); n1.focus(); return; }
+          if (n1.value !== n2.value) { set('Las contraseñas nuevas no coinciden.'); shake(n2); n2.focus(); return; }
+          if (hasPw && n1.value === old.value) { set('La contraseña nueva debe ser distinta de la actual.'); shake(n1); return; }
+          btn.disabled = true;
+          const label = btn.textContent; btn.textContent = 'Guardando…';
+          try {
+            if (hasPw) await confirmCurrentPassword(old.value);
+            const { data, error } = await sb.auth.updateUser({ password: n1.value });
+            if (error) throw error;
+            setUser({ user: data.user });
+            try { await sb.auth.signOut({ scope: 'others' }); } catch { /* nada */ }   // cierra la sesión en otros dispositivos
+            [old, n1, n2].forEach((i) => { if (i) i.value = ''; });
+            set('', 'ok');
+            toast(hasPw ? 'Contraseña cambiada ✓' : 'Contraseña creada ✓', 'ok');
+          } catch (err) { set(err.message ? authMessage(err) : 'No se pudo cambiar la contraseña.'); shake(box); }
+          finally { btn.disabled = false; btn.textContent = label; }
+        },
+      },
+      hasPw ? h('div', { class: 'field' }, h('label', { for: 'f-pass-old' }, 'Contraseña actual'), old) : null,
+      h('div', { class: 'field' }, h('label', { for: 'f-pass-new' }, 'Contraseña nueva'), n1),
+      h('div', { class: 'field' }, h('label', { for: 'f-pass-new2' }, 'Repite la contraseña nueva'), n2,
+        h('p', { class: 'hint' }, 'Al cambiarla se cierra tu sesión en los demás dispositivos.')),
+      btn)].filter(Boolean));
+    return box;
+  }
+
   function viewProfile() {
     if (!sb) return viewError('Las cuentas todavía no están configuradas en esta web.', '🔧');
     if (needLogin('/perfil')) return;
@@ -1283,7 +1399,6 @@
     const msg = h('p', { class: 'form-msg', role: 'alert' });
     const setMsg = (t, kind = 'error') => { msg.textContent = t; msg.className = `form-msg ${kind}`; };
     const nameIn = h('input', { type: 'text', id: 'f-name', maxlength: 60, autocomplete: 'name', value: user.name || '', placeholder: 'Tu nombre' });
-    const emailIn = h('input', { type: 'email', id: 'f-email', value: user.email || '', readonly: true, 'aria-readonly': 'true' });
     const avaBox = h('div', {});
     const fileIn = h('input', { type: 'file', id: 'f-photo', accept: 'image/*', 'aria-label': 'Elegir foto de perfil' });
     const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary btn-lg' }, 'Guardar cambios');
@@ -1362,8 +1477,6 @@
           removeBtn),
         h('p', { class: 'hint' }, 'JPG, PNG o WebP. Se recorta en cuadrado y se reduce sola.')),
       h('div', { class: 'field' }, h('label', { for: 'f-name' }, 'Nombre'), nameIn),
-      h('div', { class: 'field' }, h('label', { for: 'f-email' }, 'Correo electrónico'), emailIn,
-        h('p', { class: 'hint' }, 'El correo no se puede cambiar desde aquí.')),
       saveBtn);
 
     drawAvatar();
@@ -1371,7 +1484,7 @@
       link('/mis-sorteos', '← Volver', 'back'),
       h('h1', { class: 'page-title display' }, 'Mi perfil'),
       h('p', { class: 'sub' }, 'Así te verán en la web.'),
-      form));
+      h('div', { class: 'stack' }, form, emailCard(), passwordCard())));
   }
 
   function viewNewPassword() {

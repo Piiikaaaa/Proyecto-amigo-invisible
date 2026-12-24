@@ -48,6 +48,8 @@ Cualquiera puede elegir otro con el botón 🎨 de la barra superior (o volver a
 
 Desde el menú de la cuenta → **Mi perfil** se puede cambiar el nombre y subir o quitar la foto. La foto se recorta en cuadrado y se reduce a 256 px en el navegador, y se guarda en Supabase Storage (bucket público `avatars`, una carpeta por usuario, máx. 512 KB). **Hay que ejecutar de nuevo `supabase/schema.sql`** (SQL Editor) para crear el bucket y sus políticas: cada persona solo puede subir, cambiar o borrar su propia foto. Con Google se usa la foto de Google hasta que se suba otra.
 
+Desde **Mi perfil** también se puede **cambiar el correo** y la **contraseña** (ambos piden la contraseña actual). El cambio de correo no se aplica hasta abrir el enlace que llega al correo nuevo. No se puede cambiar el correo de la cuenta de **administrador** ni el de las cuentas que entran con Google (que sí pueden crear una contraseña). Plantilla de correo para ese cambio: `supabase/emails/cambiar-correo.html` (Supabase → Authentication → Emails → *Change email address*).
+
 ## Los dos modos
 
 | Modo | Qué pide el organizador | Qué ve cada participante |
