@@ -250,6 +250,7 @@
     const rid = ++routeId;
     const p = currentPath();
     let m;
+    if (recovering && p !== '/nueva-clave') endRecovery();   // se ha ido sin cambiar la contraseña
     if (p === '/') return viewHome();
     if ((m = p.match(/^\/crear\/(simple|tema)$/))) return viewCreate(m[1]);
     if ((m = p.match(/^\/g\/([\w-]+)$/))) return viewGame(m[1], rid);
@@ -812,6 +813,23 @@
   let isAdmin = false;    // lo confirma el backend en /api/me
   let meP = Promise.resolve();
   const NEXT_KEY = 'ai:next';
+  const RECOVERY_KEY = 'ai:recovering';
+  let recovering = false;   // llegó por el enlace «olvidé mi contraseña» y aún no ha puesto la nueva
+
+  function startRecovery() {
+    recovering = true;
+    try { localStorage.setItem(RECOVERY_KEY, '1'); } catch { /* nada */ }
+    renderTopbar();
+  }
+
+  /** Termina la recuperación y cierra la sesión que abrió el enlace. */
+  function endRecovery() {
+    recovering = false;
+    try { localStorage.removeItem(RECOVERY_KEY); } catch { /* nada */ }
+    setUser(null);
+    renderTopbar();
+    if (sb) sb.auth.signOut().catch(() => {});
+  }
 
   async function accessToken() {
     if (!sb) return null;
@@ -858,7 +876,7 @@
   function renderTopbar() {
     const bar = $('#topbar');
     if (!bar) return;
-    if (!sb) { bar.replaceChildren(); return; }
+    if (!sb || recovering) { bar.replaceChildren(); return; }
     if (!user) {
       bar.replaceChildren(link('/entrar', '👤 Iniciar sesión', 'btn btn-light btn-sm'));
       return;
@@ -881,13 +899,21 @@
         const before = user && user.id;
         setUser(session);
         renderTopbar();
-        if (event === 'PASSWORD_RECOVERY') navigate('/nueva-clave');
+        if (event === 'PASSWORD_RECOVERY') { startRecovery(); navigate('/nueva-clave'); }
         else if (user && user.id !== before) refreshMe();
       });
     });
     // getSession espera a que supabase-js termine de procesar ?code=… (Google, confirmación, recuperación)
     const { data } = await sb.auth.getSession();
     setUser(data && data.session);
+    let wasRecovering = false;
+    try { wasRecovering = localStorage.getItem(RECOVERY_KEY) === '1'; } catch { /* nada */ }
+    if (wasRecovering && user) {
+      if (location.hash === '#/nueva-clave') recovering = true;   // recargó esa misma pantalla
+      else endRecovery();                                          // cerró la pestaña sin terminar
+    } else if (wasRecovering) {
+      try { localStorage.removeItem(RECOVERY_KEY); } catch { /* nada */ }
+    }
     const qs = new URLSearchParams(location.search);
     if (qs.has('code') || qs.has('error') || qs.has('error_description')) {
       const err = qs.get('error_description');
@@ -1048,8 +1074,14 @@
           const { error } = await sb.auth.updateUser({ password: p1.value });
           btn.disabled = false;
           if (error) { msg.textContent = authMessage(error); msg.className = 'form-msg error'; return; }
-          toast('Contraseña cambiada ✓', 'ok');
-          navigate('/mis-sorteos');
+          // Por seguridad se cierra la sesión (también en otros dispositivos) y se entra con la contraseña nueva.
+          recovering = false;
+          try { localStorage.removeItem(RECOVERY_KEY); } catch { /* nada */ }
+          try { await sb.auth.signOut({ scope: 'global' }); } catch { /* si falla, abajo se cierra en local */ }
+          try { await sb.auth.signOut(); } catch { /* nada */ }
+          setUser(null); renderTopbar();
+          navigate('/entrar');
+          toast('Contraseña cambiada ✓ Inicia sesión con la nueva', 'ok');
         },
       },
         h('div', { class: 'field' }, h('label', { for: 'f-p1' }, 'Nueva contraseña'), p1),
