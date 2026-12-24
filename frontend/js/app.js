@@ -285,6 +285,27 @@
     storage.set('ai:mine', list.slice(0, 8));
   }
 
+  function forgetAdmin(id) {
+    storage.set('ai:mine', (storage.get('ai:mine') || []).filter((g) => g.id !== id));
+  }
+
+  /** Quita de «Tus sorteos» los que ya no existen (borrados o caducados) o cuyo enlace ya no vale. */
+  async function pruneMine(rid, section) {
+    const mine = storage.get('ai:mine') || [];
+    await Promise.all(mine.map(async (g) => {
+      try {
+        await api(`/games/${g.id}/admin`, { headers: { 'X-Admin-Token': g.token } });
+      } catch (e) {
+        if (e && (e.status === 404 || e.status === 403)) {
+          forgetAdmin(g.id);
+          const row = section && section.querySelector(`[data-gid="${g.id}"]`);
+          if (row) row.remove();
+        }
+      }
+    }));
+    if (section && rid === routeId && !section.querySelector('a')) section.remove();
+  }
+
   /* ================= inicio ================= */
 
   function modeCard(icon, title, text, href, cta, btnClass) {
@@ -296,7 +317,15 @@
   }
 
   function viewHome() {
+    const rid = routeId;
     const mine = storage.get('ai:mine') || [];
+    const mineSection = mine.length ? h('section', { class: 'mine' },
+      h('h3', {}, 'Tus sorteos'),
+      mine.map((g) => {
+        const a = link(`/a/${g.id}/${g.token}`, [h('span', {}, `🎄 ${g.title}`), h('span', {}, 'Abrir panel →')]);
+        a.dataset.gid = g.id;
+        return a;
+      })) : null;
     mount(h('div', {},
       h('header', { class: 'hero' },
         h('div', { class: 'hero-emoji', 'aria-hidden': 'true' }, '🎄'),
@@ -314,12 +343,11 @@
         h('li', {}, 'Escribe los nombres de los participantes.'),
         h('li', {}, 'Comparte el enlace por WhatsApp o donde quieras.'),
         h('li', {}, 'Cada uno elige su nombre y abre su regalo. ¡Shhh!')),
-      mine.length ? h('section', { class: 'mine' },
-        h('h3', {}, 'Tus sorteos'),
-        mine.map((g) => link(`/a/${g.id}/${g.token}`, [h('span', {}, `🎄 ${g.title}`), h('span', {}, 'Abrir panel →')]))) : null,
+      mineSection,
       h('p', { class: 'foot' }, 'Cada participante descubre a quién le regala abriendo su propio regalo. 🎅'),
       h('p', { class: 'foot legal-links' },
         h('a', { href: 'privacidad.html' }, 'Privacidad'), ' · ', h('a', { href: 'condiciones.html' }, 'Condiciones'))));
+    if (mineSection) pruneMine(rid, mineSection).catch(() => {});
   }
 
   /* ================= crear ================= */
@@ -709,6 +737,7 @@
       data = await load();
     } catch (e) {
       if (rid !== routeId) return;
+      if (e.status === 404 || e.status === 403) forgetAdmin(id);   // ya no existe: que no siga en «Tus sorteos»
       return viewError(e.message, e.status === 403 ? '🔒' : '🌨️');
     }
     if (rid !== routeId) return;
